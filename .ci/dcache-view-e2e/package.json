@@ -1,0 +1,8 @@
+{
+  "name": "dcache-view-e2e",
+  "private": true,
+  "description": "End-to-end test for dCache View: OIDC login, download, logout",
+  "devDependencies": {
+    "@playwright/test": "1.55.1"
+  }
+}

@@ -4,4 +4,10 @@ dcache:
     dcache.billing.enable.kafka = true
     dcache.kafka.bootstrap-servers = billing-kafka:9092
     spacemanager.link-groups-update.period.unit=SECONDS
+    # dCache View OIDC login against the CI Keycloak (public client "dcache")
+    frontend.authn.oidc.client-id = dcache
+    frontend.authn.oidc.client-secret =
+    frontend.authn.oidc.issuer = http://keycloak:8080/realms/dcache-test
+    frontend.static!dcache-view.oidc-client-id-list = dcache
+    frontend.static!dcache-view.oidc-provider-name-list = keycloak
 

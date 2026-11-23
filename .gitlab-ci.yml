@@ -884,6 +884,52 @@ Run OIDC code flow test:
     - kubectl -n $K8S_NAMESPACE cp .ci/run-oidc-code-flow-test.sh oidc-code-flow-tester:/run-oidc-code-flow-test.sh
     - kubectl -n $K8S_NAMESPACE exec oidc-code-flow-tester -- /bin/sh /run-oidc-code-flow-test.sh
 
+#
+# dCache View in a real browser: OIDC login via the CI Keycloak, download, logout
+#
+Run dCache View test:
+  stage: testing
+  extends: .kubernetes_image
+  rules:
+    - if: '$CI_COMMIT_MESSAGE =~ /\[\s*only\s*:[^\]]*\b(oidc|frontend)\b[^\]]*\]/i'
+      when: on_success
+    - !reference [.selective_test_base, rules]
+    - when: never
+  script:
+    - echo "dCache View CI test, pipeline ${CI_PIPELINE_ID}" > dv-test.txt
+    # 1. upload a test file as kermit (oidc-agent code flow, like Run OIDC code flow test)
+    - kubectl -n $K8S_NAMESPACE run dcache-view-prepare --image=almalinux:9 --restart=Never --command -- sleep 3600
+    - while ! kubectl -n $K8S_NAMESPACE wait --for=condition=Ready pod dcache-view-prepare; do sleep 1; done
+    - kubectl -n $K8S_NAMESPACE cp .ci/run-dcache-view-prepare.sh dcache-view-prepare:/run-dcache-view-prepare.sh
+    - kubectl -n $K8S_NAMESPACE cp dv-test.txt dcache-view-prepare:/dv-test.txt
+    - kubectl -n $K8S_NAMESPACE exec dcache-view-prepare -- /bin/sh /run-dcache-view-prepare.sh /dv-test.txt
+    - DV_FILE=$(kubectl -n $K8S_NAMESPACE exec dcache-view-prepare -- cat /dv-file)
+    # 2. log in, download and log out in a real browser
+    - kubectl -n $K8S_NAMESPACE run dcache-view-tester --image=mcr.microsoft.com/playwright:v1.55.1-noble --restart=Never --command -- sleep 3600
+    - while ! kubectl -n $K8S_NAMESPACE wait --for=condition=Ready pod dcache-view-tester; do sleep 1; done
+    - kubectl -n $K8S_NAMESPACE cp .ci/dcache-view-e2e dcache-view-tester:/e2e
+    - kubectl -n $K8S_NAMESPACE cp dv-test.txt dcache-view-tester:/e2e/expected.txt
+    - >
+      kubectl -n $K8S_NAMESPACE exec dcache-view-tester -- sh -c
+      "cd /e2e && npm ci --no-audit --no-fund &&
+      DV_URL=https://store-door-svc:3881/
+      DV_OIDC_PROVIDER=keycloak
+      DV_OIDC_USER=kermit
+      DV_OIDC_PASSWORD=let-me-in
+      DV_FILE=${DV_FILE}
+      DV_EXPECTED=/e2e/expected.txt
+      npx playwright test"
+  after_script:
+    - kubectl -n $K8S_NAMESPACE cp dcache-view-tester:/e2e/dcache-view-report.xml dcache-view-report.xml || true
+    - kubectl -n $K8S_NAMESPACE cp dcache-view-tester:/e2e/test-results dcache-view-test-results || true
+  artifacts:
+    when: always
+    paths:
+      - dcache-view-test-results/
+    reports:
+      junit:
+        - dcache-view-report.xml
+
 #Job to find JaCoCo CLI in cache or download it
 get_jacoco_cli:
   stage: build
