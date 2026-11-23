@@ -681,6 +681,36 @@ public class PnfsManagerTest {
     }
 
     @Test
+    public void testSetEmptyLabelRejected() throws Exception {
+        FsInode base = _fs.path2inode("/pnfs");
+        FsInode inode = _fs.createFile(base, "emptyLabelFile");
+
+        PnfsSetFileAttributes pnfsSetFileAttributes =
+              new PnfsSetFileAttributes(new PnfsId(inode.statCache().getId()),
+                    FileAttributes.ofLabel(""));
+        _pnfsManager.setFileAttributes(pnfsSetFileAttributes);
+
+        assertEquals("Setting an empty label must return INVALID_ARGS",
+              CacheException.INVALID_ARGS, pnfsSetFileAttributes.getReturnCode());
+        assertTrue("Empty label must not be stored", _fs.getLabels(inode).isEmpty());
+    }
+
+    @Test
+    public void testSetBlankLabelRejected() throws Exception {
+        FsInode base = _fs.path2inode("/pnfs");
+        FsInode inode = _fs.createFile(base, "blankLabelFile");
+
+        PnfsSetFileAttributes pnfsSetFileAttributes =
+              new PnfsSetFileAttributes(new PnfsId(inode.statCache().getId()),
+                    FileAttributes.ofLabel("   "));
+        _pnfsManager.setFileAttributes(pnfsSetFileAttributes);
+
+        assertEquals("Setting a blank label must return INVALID_ARGS",
+              CacheException.INVALID_ARGS, pnfsSetFileAttributes.getReturnCode());
+        assertTrue("Blank label must not be stored", _fs.getLabels(inode).isEmpty());
+    }
+
+    @Test
     public void testCreationTime() throws Exception {
         FsInode base = _fs.path2inode("/pnfs");
         FsInode inode = _fs.createFile(base, "afile");
