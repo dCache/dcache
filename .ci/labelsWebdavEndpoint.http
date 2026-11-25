@@ -1,57 +1,89 @@
 ### upload readme file
 PUT {{webdav-door}}/data/pool-a/readme
-Authorization: Basic admin dickerelch
+Authorization: Basic {{username}} {{password}}
 Content-Type: application/octet-stream
 
 < README.md
+
+> {%
+  client.test("Upload readme file", function () {
+    client.assert(response.status === 201, "Expected 201, got " + response.status);
+  });
+%}
 
 ### upload readme1 file
 PUT {{webdav-door}}/data/pool-a/readme1
-Authorization: Basic admin dickerelch
+Authorization: Basic {{username}} {{password}}
 Content-Type: application/octet-stream
 
 < README.md
 
+> {%
+  client.test("Upload readme1 file", function () {
+    client.assert(response.status === 201, "Expected 201, got " + response.status);
+  });
+%}
+
 
 ### make sure readme file is there
-GET {{frontend-door}}{{endpoint}}{{namespace}}/readme
+GET {{frontend-door}}{{endpoint}}{{namespace}}/data/pool-a/readme
 
 
 
 
-### add "firststep" label to readme file
-POST {{frontend-door}}{{endpoint}}{{namespace}}/readme
-Authorization: Basic admin dickerelch
+### add "webdavstep" label to readme file
+POST {{frontend-door}}{{endpoint}}{{namespace}}/data/pool-a/readme
+Authorization: Basic {{username}} {{password}}
 Accept: application/json
 Content-Type: application/json
 
-{"action" : "set-label", "label" : "firststep" }
+{"action" : "set-label", "label" : "webdavstep" }
+
+> {%
+  client.test("Set webdavstep label on readme", function () {
+    client.assert(response.status === 201, "Expected 201, got " + response.status);
+  });
+%}
 
 
-### add "firststep" label to readme1 file
-POST {{frontend-door}}{{endpoint}}{{namespace}}/readme1
-Authorization: Basic admin dickerelch
+### add "webdavstep" label to readme1 file
+POST {{frontend-door}}{{endpoint}}{{namespace}}/data/pool-a/readme1
+Authorization: Basic {{username}} {{password}}
 Accept: application/json
 Content-Type: application/json
 
-{"action" : "set-label", "label" : "firststep" }
+{"action" : "set-label", "label" : "webdavstep" }
+
+> {%
+  client.test("Set webdavstep label on readme1", function () {
+    client.assert(response.status === 201, "Expected 201, got " + response.status);
+  });
+%}
 
 
-### add "firststep" label to readme file
-POST {{frontend-door}}{{endpoint}}{{namespace}}/readme
-Authorization: Basic admin dickerelch
+### add "webdavstep" label to readme file
+POST {{frontend-door}}{{endpoint}}{{namespace}}/data/pool-a/readme
+Authorization: Basic {{username}} {{password}}
 Accept: application/json
 Content-Type: application/json
 
-{"action" : "set-label", "label" : "firststep" }
+{"action" : "set-label", "label" : "webdavstep" }
 
 
-### get file(s) that has "firststep" label
-GET {{frontend-door}}{{endpoint}}{{labels}}/firststep
+### get file(s) that has "webdavstep" label
+# file names in a label listing are "<name>-<parent inode>"; keep them for the downloads below
+GET {{frontend-door}}{{endpoint}}{{labels}}/webdavstep
+
+> {%
+  var names = response.body["children"].map(c => c["fileName"]);
+  client.log("Files: " + names);
+  client.global.set("readmeName", names.find(n => n.startsWith("readme-")));
+  client.global.set("readme1Name", names.find(n => n.startsWith("readme1-")));
+%}
 
 
 ### make sure readme file  could be downloaded
-GET {{webdav-door}}/.(collection)(firststep)/readme-0
+GET {{webdav-door}}/.(collection)(webdavstep)/{{readmeName}}
 Content-Type: application/octet-stream
 
 
@@ -65,7 +97,7 @@ Content-Type: application/octet-stream
 %}
 
 ### make sure readme file  could downloaded
-GET {{webdav-door}}/.(collection)(firststep)/readme1-0
+GET {{webdav-door}}/.(collection)(webdavstep)/{{readme1Name}}
 Content-Type: application/octet-stream
 
 
@@ -76,5 +108,4 @@ Content-Type: application/octet-stream
   });
 
 %}
-
 

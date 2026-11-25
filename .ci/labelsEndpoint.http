@@ -1,44 +1,74 @@
 ### upload building file
 PUT {{webdav-door}}/building
-Authorization: Basic admin dickerelch
+Authorization: Basic {{admin_role}} {{password}}
 Content-Type: application/octet-stream
 
 < BUILDING.md
 
+> {%
+  client.test("Upload building file", function () {
+    client.assert(response.status === 201, "Expected 201, got " + response.status);
+  });
+%}
+
 ### upload readme file
 PUT {{webdav-door}}/readme
-Authorization: Basic admin dickerelch
+Authorization: Basic {{admin_role}} {{password}}
 Content-Type: application/octet-stream
 
 < README.md
+
+> {%
+  client.test("Upload readme file", function () {
+    client.assert(response.status === 201, "Expected 201, got " + response.status);
+  });
+%}
 
 ### make sure readme file is there
 GET {{frontend-door}}{{endpoint}}{{namespace}}/readme
 
 ### add "firststep" label to building file
-# curl -X POST -u admin:dickerelch -H "Accept: application/json" -H "Content-Type: application/json" {{frontend-door}}{{endpoint}}{{namespace}}/building -d '{"action" : "set-label", "label" : "firststep" }'
+# curl -X POST -u <user>:<password> -H "Accept: application/json" -H "Content-Type: application/json" {{frontend-door}}{{endpoint}}{{namespace}}/building -d '{"action" : "set-label", "label" : "firststep" }'
 POST {{frontend-door}}{{endpoint}}{{namespace}}/building
-Authorization: Basic admin dickerelch
+Authorization: Basic {{admin_role}} {{password}}
 Accept: application/json
 Content-Type: application/json
 
 {"action" : "set-label", "label" : "firststep" }
 
+> {%
+  client.test("Set firststep label on building", function () {
+    client.assert(response.status === 201, "Expected 201, got " + response.status);
+  });
+%}
+
 ### add "blue" label to readme file
 POST {{frontend-door}}{{endpoint}}{{namespace}}/readme
-Authorization: Basic admin dickerelch
+Authorization: Basic {{admin_role}} {{password}}
 Accept: application/json
 Content-Type: application/json
 
 {"action" : "set-label", "label" : "blue" }
 
+> {%
+  client.test("Set blue label on readme", function () {
+    client.assert(response.status === 201, "Expected 201, got " + response.status);
+  });
+%}
+
 ### add "firststep" label to readme file
 POST {{frontend-door}}{{endpoint}}{{namespace}}/readme
-Authorization: Basic admin dickerelch
+Authorization: Basic {{admin_role}} {{password}}
 Accept: application/json
 Content-Type: application/json
 
 {"action" : "set-label", "label" : "firststep" }
+
+> {%
+  client.test("Set firststep label on readme", function () {
+    client.assert(response.status === 201, "Expected 201, got " + response.status);
+  });
+%}
 
 
 ### get file(s) that has "firststep" label
@@ -70,7 +100,7 @@ GET {{frontend-door}}{{endpoint}}{{namespace}}/readme/?labels=true
 
 ### remove "blue" label
 POST {{frontend-door}}{{endpoint}}{{namespace}}/readme
-Authorization: Basic admin dickerelch
+Authorization: Basic {{admin_role}} {{password}}
 Accept: application/json
 Content-Type: application/json
 
@@ -95,23 +125,14 @@ GET {{frontend-door}}{{endpoint}}{{namespace}}/readme/?labels=true
 
 
 ### get file(s) name that has "firststep" label
-#Traversing the response
+# file names in a label listing are "<name>-<parent inode>", and the order is not fixed
 GET {{frontend-door}}{{endpoint}}{{labels}}/firststep
 
 > {%
-  client.test("Response file name  is", function() {
-
-    var fileName1 = response.body["children"][0]["fileName"];
-    var fileName2 = response.body["children"][1]["fileName"];
-
-
-    client.log("Response filename 1: " + fileName1);
-    client.log("Response filename 1: " + fileName2);
-
-    client.assert(fileName1 === "building-0", "Expected 'fileName' to have value 'building-0' but received '" + fileName1 + "'");
-    client.assert(fileName2 === "readme-0", "Expected 'fileName' to have value 'readme-0' but received '" + fileName2 + "'");
-
+  client.test("Files with firststep label", function () {
+    var names = response.body["children"].map(c => c["fileName"]);
+    client.log("Files: " + names);
+    client.assert(names.some(n => n.startsWith("building-")), "building missing: " + names);
+    client.assert(names.some(n => n.startsWith("readme-")), "readme missing: " + names);
   });
-
-
 %}
