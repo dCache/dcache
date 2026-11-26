@@ -83,7 +83,6 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
 import java.util.stream.Collectors;
 import org.dcache.poolmanager.PoolMonitor;
 import org.dcache.restful.providers.selection.Unit;
@@ -108,8 +107,6 @@ import org.springframework.stereotype.Component;
 @SecurityRequirement(name = "basicAuth")
 @Path("/units")
 public final class UnitResources {
-
-    private static final Set<String> UNIT_TYPES = Set.of("store", "net", "protocol", "dcache");
 
     @Inject
     private PoolMonitor poolMonitor;
@@ -177,9 +174,7 @@ public final class UnitResources {
             throw new BadRequestException(e);
         }
         SelectionNames.checkValidUnitName(name);
-        if (!UNIT_TYPES.contains(type)) {
-            throw new BadRequestException("Invalid unit type: " + type);
-        }
+        SelectionNames.checkUnitType(type);
 
         return psuAdminCommands.execute("Unit: " + name + " was created",
                 Response.Status.CREATED, "psu create unit -" + type + " " + name);
