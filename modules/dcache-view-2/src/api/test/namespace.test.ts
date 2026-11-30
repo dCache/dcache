@@ -1,7 +1,7 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { fileAttributes, ls } from '../namespace.ts';
+import { fileAttributes, ls, mkdir, mv, postNameSpaceRequest, rename } from '../namespace.ts';
 import { buildHeaders } from '../util.ts';
-import type { FileAttributes, FileMetadataRequest } from '../../types/types.ts';
+import type {FileAttributes, NameSpaceRequest} from '../../types/types.ts';
 
 const mockAttributes: FileAttributes = {
     pnfsId: 'abc123',
@@ -28,6 +28,11 @@ const mockAttributes: FileAttributes = {
     locations: null,
 };
 
+const mockRequest: NameSpaceRequest = {
+    pnfsId: '161',
+    upauth: 'admin:admin',
+}
+
 function makeResponse(ok: boolean, body: unknown, status = 200, statusText = 'OK'): Response {
     return {
         ok,
@@ -48,7 +53,7 @@ describe('fileAttributes', () => {
         const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, mockAttributes));
         vi.stubGlobal('fetch', fetchMock);
 
-        const r: FileMetadataRequest = { pnfsId: 'abc123', scope: 'full', limit: 100, offset: 0 };
+        const r: NameSpaceRequest = { pnfsId: 'abc123', metadataRequest: {scope: 'full', limit: 100, offset: 0 }};
         await fileAttributes(r, headers);
 
         expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -59,7 +64,7 @@ describe('fileAttributes', () => {
         const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, mockAttributes));
         vi.stubGlobal('fetch', fetchMock);
 
-        const r: FileMetadataRequest = { path: '/some/path', scope: 'partial', limit: 100, offset: 5 };
+        const r: NameSpaceRequest = { path: '/some/path', metadataRequest: {scope: 'partial', limit: 100, offset: 5 }};
         await fileAttributes(r, headers);
 
         expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -76,7 +81,7 @@ describe('fileAttributes', () => {
         const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, mockAttributes));
         vi.stubGlobal('fetch', fetchMock);
 
-        const r: FileMetadataRequest = { path: '/some/path', scope: 'full', limit: 100, offset: 0 };
+        const r: NameSpaceRequest = { path: '/some/path', metadataRequest: {scope: 'full', limit: 100, offset: 0 }};
         await fileAttributes(r, headers);
 
         expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -88,7 +93,7 @@ describe('fileAttributes', () => {
         const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, mockAttributes));
         vi.stubGlobal('fetch', fetchMock);
 
-        const r: FileMetadataRequest = { path: '/some/path', scope: 'partial', limit: 'max', offset: 0 };
+        const r: NameSpaceRequest = { path: '/some/path', metadataRequest: {scope: 'partial', limit: 'max', offset: 0 }};
         await fileAttributes(r, headers);
 
         expect(fetchMock.mock.calls[0][0].url).toContain('limit=2147483647');
@@ -97,12 +102,12 @@ describe('fileAttributes', () => {
     test('throws on non-ok response', async () => {
         vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeResponse(false, null, 404, 'Not Found')));
 
-        const r: FileMetadataRequest = { pnfsId: 'abc123', scope: 'full', limit: 100, offset: 0 };
+        const r: NameSpaceRequest = { pnfsId: 'abc123', metadataRequest: {scope: 'full', limit: 100, offset: 0 }};
         await expect(fileAttributes(r, headers)).rejects.toThrow('404: Not Found');
     });
 
     test('throws TypeError when neither path nor pnfsId provided', async () => {
-        const r: FileMetadataRequest = { scope: 'partial', limit: 100, offset: 0 };
+        const r: NameSpaceRequest = { metadataRequest: {scope: 'partial', limit: 100, offset: 0 }};
         await expect(fileAttributes(r, headers)).rejects.toThrow(TypeError);
     });
 });
@@ -121,5 +126,98 @@ describe('ls', () => {
 
     test('throws TypeError for a file', () => {
         expect(() => ls(mockAttributes)).toThrow(TypeError);
+    });
+});
+
+describe('mv', () => {
+    const r: NameSpaceRequest = { ...mockRequest, path: '/some/path/file' };
+
+    beforeEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test('sends POST to namespace path with mv body', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, { status: 'success' }, 201, 'Created'));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await mv(r, '/some/other/file');
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const request: Request = fetchMock.mock.calls[0][0];
+        expect(request.method).toBe('POST');
+        expect(request.url).toContain('api/v1/namespace/some/path/file');
+        expect(await request.json()).toEqual({ action: 'mv', destination: '/some/other/file' });
+    });
+
+    test('rejects when path is missing, without sending a request', async () => {
+        const fetchMock = vi.fn();
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(mv(mockRequest, 'file2')).rejects.toThrow(TypeError);
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+});
+
+describe('postNameSpaceRequest', () => {
+    test('throws on non-ok response', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeResponse(false, null, 403, 'Forbidden')));
+
+        await expect(postNameSpaceRequest('{}', { ...mockRequest, path: '/some/path' }))
+            .rejects.toThrow('403: Forbidden');
+    });
+});
+
+describe('mkdir', () => {
+    beforeEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test('sends POST to parent path with mkdir body', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, { status: 'success' }, 201, 'Created'));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await mkdir({ ...mockRequest, path: '/some/path' }, 'newdir');
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const request: Request = fetchMock.mock.calls[0][0];
+        expect(request.method).toBe('POST');
+        expect(request.url).toContain('api/v1/namespace/some/path');
+        expect(await request.json()).toEqual({ action: 'mkdir', name: 'newdir' });
+    });
+
+    test('rejects when path is missing, without sending a request', async () => {
+        const fetchMock = vi.fn();
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(mkdir(mockRequest, 'newdir')).rejects.toThrow(TypeError);
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+});
+
+describe('rename', () => {
+    beforeEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    async function destinationOf(path: string, newName: string): Promise<string> {
+        const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, { status: 'success' }, 201, 'Created'));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await rename({ ...mockRequest, path: path }, newName);
+
+        const request: Request = fetchMock.mock.calls[0][0];
+        return (await request.json()).destination;
+    }
+
+    test('keeps the file in its directory', async () => {
+        expect(await destinationOf('/data/exp/old.dat', 'new.dat')).toBe('/data/exp/new.dat');
+    });
+
+    test('renames a file in the root directory', async () => {
+        expect(await destinationOf('/old.dat', 'new.dat')).toBe('/new.dat');
+    });
+
+    test('throws on missing path', async () => {
+        await expect(rename(mockRequest, 'new.dat')).rejects.toThrow(TypeError);
     });
 });

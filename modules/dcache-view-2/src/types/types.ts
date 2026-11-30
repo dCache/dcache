@@ -47,10 +47,14 @@ export interface FileContent {
     data : Blob | unknown;
 }
 
-export interface FileMetadataRequest {
+export interface NameSpaceRequest {
     pnfsId?: string;
     path?: string;
     upauth?: string;
+    metadataRequest?: FileMetadataRequest;
+}
+
+export interface FileMetadataRequest {
     scope: 'partial' | 'full';
     limit: number | 'max';
     offset: number;

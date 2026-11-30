@@ -1,25 +1,37 @@
-import type {FileAttributes, FileMetadataRequest} from "../types/types.ts";
-import { endpoint } from "./util.ts";
+import type {FileAttributes, FileMetadataRequest, NameSpaceRequest} from "../types/types.ts";
+import { endpoint, buildHeaders } from "./util.ts";
 
-export async function fileAttributes(r: FileMetadataRequest, headers: Headers): Promise<FileAttributes> {
-    const limit = r.limit === 'max' ? 2147483647 : (r.limit ?? 100);
-    if (r.pnfsId && r.scope === 'full') {
+export async function fileAttributes(r: NameSpaceRequest, headers: Headers): Promise<FileAttributes> {
+    if (!r.metadataRequest) {
+        throw new TypeError("no metadata request is configured");
+    }
+    const mr: FileMetadataRequest = r.metadataRequest;
+    const limit = mr.limit === 'max' ? 2147483647 : (mr.limit ?? 100);
+    if (r.pnfsId && mr.scope === 'full') {
         return fetchFileAttributes(
             new Request(`${endpoint}id/${r.pnfsId}`, {headers: headers, credentials: "include"}));
     } else if (!r.pnfsId && r.path) {
-        if (r.scope === "partial") {
+        if (mr.scope === "partial") {
             return fetchFileAttributes(new Request(
-                `${endpoint}namespace${r.path}?children=true&offset=${r.offset}&limit=${limit}`, {
+                `${endpoint}namespace${r.path}?children=true&offset=${mr.offset}&limit=${limit}`, {
                     headers: headers, credentials: "include"
                 }));
         }
         const atts = await fetchFileAttributes(new Request(
-            `${endpoint}namespace${r.path}?children=true&offset=${r.offset}&limit=${limit}`, {
+            `${endpoint}namespace${r.path}?children=true&offset=${mr.offset}&limit=${limit}`, {
                 headers: headers, credentials: "include"
             }));
         return await fileAttributes({...r, pnfsId: atts.pnfsId}, headers);
     }
     throw new TypeError("The file object parameter is not set. Provide either file.pnfsId or filePath.")
+}
+
+async function fetchFileAttributes(request: Request): Promise<FileAttributes> {
+    const response = await fetch(request, {headers: request.headers, credentials: "include"});
+    if (!response.ok) {
+        throw new Error(`${response.status}: ${response.statusText}`);
+    }
+    return await response.json() as Promise<FileAttributes>;
 }
 
 export function ls(file: FileAttributes): FileAttributes[]{
@@ -31,10 +43,38 @@ export function ls(file: FileAttributes): FileAttributes[]{
     return file.children;
 }
 
-async function fetchFileAttributes(request: Request): Promise<FileAttributes> {
-    const response = await fetch(request, {headers: request.headers, credentials: "include"});
-    if (!response.ok) {
-        throw new Error(`${response.status}: ${response.statusText}`);
+export async function mv(r: NameSpaceRequest, destination: string) {
+    if (!r.path) {
+        throw new TypeError("provided FileMetaDataRequest has no path set")
     }
-    return await response.json() as Promise<FileAttributes>;
+    const body = JSON.stringify({action: "mv", destination: destination});
+    await postNameSpaceRequest(body, r);
+}
+
+export async function mkdir(r: NameSpaceRequest, name: string) {
+    if (!r.path){
+        throw new TypeError("no parent path configured")
+    }
+    const body = JSON.stringify({action: "mkdir", name: name})
+    await postNameSpaceRequest(body, r);
+}
+
+export async function rename(r: NameSpaceRequest, newName: string) {
+    if (!r.path) {
+        throw new TypeError("provided FileMetaDataRequest has no path set")
+    }
+    const destination = r.path.slice(0, r.path.lastIndexOf("/") + 1) + newName;
+    await mv(r, destination);
+}
+
+export async function postNameSpaceRequest(body: BodyInit, r: NameSpaceRequest) {
+    const response = await fetch(new Request(`${endpoint}namespace${r.path}`, {
+        method: "POST",
+        headers: buildHeaders(r.upauth),
+        credentials: "include",
+        body: body
+    }));
+    if(!response.ok) {
+        throw new Error((`${response.status}: ${response.statusText}`))
+    }
 }
