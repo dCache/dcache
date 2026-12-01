@@ -36,6 +36,7 @@ public class HttpProtocolInfo implements IpProtocolInfo {
     private final int _minor;
     private final int _major;
     private final InetSocketAddress _clientSocketAddress;
+    private boolean _relayed;
     private long _transferTime;
     private long _bytesTransferred;
     private String _transferTag;
@@ -207,6 +208,17 @@ public class HttpProtocolInfo implements IpProtocolInfo {
     @Override
     public InetSocketAddress getSocketAddress() {
         return _clientSocketAddress;
+    }
+
+    /**
+     * Whether the door relays the data, so that the pool's peer is the door.
+     */
+    public boolean isRelayed() {
+        return _relayed;
+    }
+
+    public void setRelayed(boolean relayed) {
+        _relayed = relayed;
     }
 
     /**
