@@ -8,6 +8,8 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -90,16 +92,12 @@ public class CellRoutingTableTest {
         routingTable.add(route1);
         routingTable.add(route2);
 
-        Map<String, Long> alternativeRoutes = IntStream
-              .generate(() -> 1)
-              .limit(10)
-              .mapToObj(
-                    i -> routingTable.find(new CellAddressCore("cell-A"), Optional.empty(), true))
-              .map(r -> r.getTarget())
-              .map(t -> t.toString())
-              .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
+        Set<CellRoute> alternatives = IntStream.range(0, 2)
+              .mapToObj(i -> selectQueueRoute(new CellAddressCore("cell-A"), Optional.empty(),
+                    true, i, 2))
+              .collect(Collectors.toSet());
 
-        assertEquals(2, alternativeRoutes.size());
+        assertEquals(Set.of(route1, route2), alternatives);
     }
 
     @Test
@@ -248,15 +246,12 @@ public class CellRoutingTableTest {
         routingTable.add(route1);
         routingTable.add(route2);
 
-        Map<String, Long> alternativeRoutes = IntStream
-              .generate(() -> 1)
-              .limit(10)
-              .mapToObj(
-                    i -> routingTable.find(new CellAddressCore("cell-A"), Optional.empty(), true))
-              .map(r -> r.getZone().get())
-              .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
+        Set<CellRoute> alternatives = IntStream.range(0, 2)
+              .mapToObj(i -> selectQueueRoute(new CellAddressCore("cell-A"), Optional.empty(),
+                    true, i, 2))
+              .collect(Collectors.toSet());
 
-        assertEquals(2, alternativeRoutes.size());
+        assertEquals(Set.of(route1, route2), alternatives);
     }
 
     @Test
@@ -270,15 +265,71 @@ public class CellRoutingTableTest {
         routingTable.add(route1);
         routingTable.add(route2);
 
-        Map<String, Long> alternativeRoutes = IntStream
-              .generate(() -> 1)
-              .limit(10)
-              .mapToObj(i -> routingTable.find(new CellAddressCore("cell-A"), Optional.of("zone-B"),
-                    true))
-              .map(r -> r.getTarget())
-              .map(t -> t.toString())
-              .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
+        Set<CellRoute> alternatives = IntStream.range(0, 2)
+              .mapToObj(i -> selectQueueRoute(new CellAddressCore("cell-A"), Optional.of("zone-B"),
+                    true, i, 2))
+              .collect(Collectors.toSet());
 
-        assertEquals(2, alternativeRoutes.size());
+        assertEquals(Set.of(route1, route2), alternatives);
+    }
+
+    @Test
+    public void testMultipleQueueRoutesPreferMatchingZone() {
+        CellRoute first = new CellRoute("cell-A", new CellAddressCore("gw-1", "core-1"),
+              Optional.of("zone-A"), CellRoute.QUEUE);
+        CellRoute second = new CellRoute("cell-A", new CellAddressCore("gw-2", "core-2"),
+              Optional.of("zone-A"), CellRoute.QUEUE);
+        CellRoute otherZone = new CellRoute("cell-A", new CellAddressCore("gw-3", "core-3"),
+              Optional.of("zone-B"), CellRoute.QUEUE);
+        routingTable.add(first);
+        routingTable.add(second);
+        routingTable.add(otherZone);
+
+        Set<CellRoute> alternatives = IntStream.range(0, 2)
+              .mapToObj(i -> selectQueueRoute(new CellAddressCore("cell-A"), Optional.of("zone-A"),
+                    true, i, 2))
+              .collect(Collectors.toSet());
+
+        assertEquals(Set.of(first, second), alternatives);
+    }
+
+    @Test
+    public void testLocalQueueRoutesExcludeDomainTargets() {
+        CellRoute first = new CellRoute("cell-A", new CellAddressCore("gw-1", "local"),
+              Optional.empty(), CellRoute.QUEUE);
+        CellRoute second = new CellRoute("cell-A", new CellAddressCore("gw-2", "local"),
+              Optional.empty(), CellRoute.QUEUE);
+        CellRoute domain = new CellRoute("cell-A", new CellAddressCore("*", "core"),
+              Optional.empty(), CellRoute.QUEUE);
+        routingTable.add(first);
+        routingTable.add(second);
+        routingTable.add(domain);
+
+        Set<CellRoute> alternatives = IntStream.range(0, 2)
+              .mapToObj(i -> selectQueueRoute(new CellAddressCore("cell-A"), Optional.empty(),
+                    false, i, 2))
+              .collect(Collectors.toSet());
+
+        assertEquals(Set.of(first, second), alternatives);
+    }
+
+    @Test
+    public void testNoLocalQueueRouteDoesNotSelectDomainTarget() {
+        routingTable.add(new CellRoute("cell-A", new CellAddressCore("*", "core"),
+              Optional.empty(), CellRoute.QUEUE));
+
+        assertNull(selectQueueRoute(new CellAddressCore("cell-A"), Optional.empty(), false, 0, 0));
+    }
+
+    private CellRoute selectQueueRoute(CellAddressCore address, Optional<String> zone,
+          boolean allowRemote, int index, int eligibleRoutes) {
+        return routingTable.find(address, zone, allowRemote, () -> new Random(0) {
+            @Override
+            public int nextInt(int bound) {
+                assertTrue("Selection requires an eligible queue route", eligibleRoutes > 0);
+                assertEquals(eligibleRoutes, bound);
+                return index;
+            }
+        });
     }
 }
