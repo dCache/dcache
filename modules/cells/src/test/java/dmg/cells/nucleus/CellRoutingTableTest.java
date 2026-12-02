@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -297,7 +298,7 @@ public class CellRoutingTableTest {
     public void testLocalQueueRoutesExcludeDomainTargets() {
         CellRoute first = new CellRoute("cell-A", new CellAddressCore("gw-1", "local"),
               Optional.empty(), CellRoute.QUEUE);
-        CellRoute second = new CellRoute("cell-A", new CellAddressCore("gw-2", "local"),
+        CellRoute second = new CellRoute("cell-A", new CellAddressCore("gw-2", "core"),
               Optional.empty(), CellRoute.QUEUE);
         CellRoute domain = new CellRoute("cell-A", new CellAddressCore("*", "core"),
               Optional.empty(), CellRoute.QUEUE);
@@ -319,6 +320,59 @@ public class CellRoutingTableTest {
               Optional.empty(), CellRoute.QUEUE));
 
         assertNull(selectQueueRoute(new CellAddressCore("cell-A"), Optional.empty(), false, 0, 0));
+    }
+
+    @Test
+    public void testExactRouteDoesNotAcquireRandomSource() {
+        CellRoute exact = new CellRoute("cell-A", new CellAddressCore("gw-1", "core"),
+              Optional.empty(), CellRoute.EXACT);
+        routingTable.add(exact);
+        routingTable.add(new CellRoute("cell-A", new CellAddressCore("gw-2", "core"),
+              Optional.empty(), CellRoute.QUEUE));
+        AtomicInteger acquisitions = new AtomicInteger();
+
+        CellRoute selected = routingTable.find(new CellAddressCore("cell-A"), Optional.empty(),
+              true, () -> {
+                  acquisitions.incrementAndGet();
+                  return new Random(0);
+              });
+
+        assertEquals(exact, selected);
+        assertEquals(0, acquisitions.get());
+    }
+
+    @Test
+    public void testDomainRouteDoesNotAcquireRandomSource() {
+        CellRoute domain = new CellRoute("core", new CellAddressCore("gw", "other"),
+              Optional.empty(), CellRoute.DOMAIN);
+        routingTable.add(domain);
+        AtomicInteger acquisitions = new AtomicInteger();
+
+        CellRoute selected = routingTable.find(new CellAddressCore("cell-A", "core"),
+              Optional.empty(), true, () -> {
+                  acquisitions.incrementAndGet();
+                  return new Random(0);
+              });
+
+        assertEquals(domain, selected);
+        assertEquals(0, acquisitions.get());
+    }
+
+    @Test
+    public void testQueueRouteAcquiresRandomSourceOnce() {
+        CellRoute queue = new CellRoute("cell-A", new CellAddressCore("gw", "core"),
+              Optional.empty(), CellRoute.QUEUE);
+        routingTable.add(queue);
+        AtomicInteger acquisitions = new AtomicInteger();
+
+        CellRoute selected = routingTable.find(new CellAddressCore("cell-A"), Optional.empty(),
+              true, () -> {
+                  acquisitions.incrementAndGet();
+                  return new Random(0);
+              });
+
+        assertEquals(queue, selected);
+        assertEquals(1, acquisitions.get());
     }
 
     private CellRoute selectQueueRoute(CellAddressCore address, Optional<String> zone,
