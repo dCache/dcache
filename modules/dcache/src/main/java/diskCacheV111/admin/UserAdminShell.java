@@ -79,10 +79,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
+import javax.annotation.Nonnull;
 import jline.console.completer.Completer;
 import jline.console.completer.StringsCompleter;
 import org.apache.curator.framework.CuratorFramework;
-import org.checkerframework.checker.nullness.qual.NonNull;
 import org.dcache.auth.Subjects;
 import org.dcache.auth.attributes.Restrictions;
 import org.dcache.cells.CellStub;
@@ -819,7 +819,11 @@ public class UserAdminShell
         }
     }
 
-    private @NonNull Iterable<String> expandWildcards(String destination) throws CacheException, InterruptedException, ExecutionException, NoRouteToCellException, CommandException {Map<Boolean, List<String>> expandable =
+    @Nonnull
+    private Iterable<String> expandWildcards(String destination)
+          throws CacheException, InterruptedException, ExecutionException,
+          NoRouteToCellException, CommandException {
+        Map<Boolean, List<String>> expandable =
             StreamSupport.stream(Glob.expandList(destination).spliterator(), false)
                     .collect(partitioningBy(UserAdminShell::isExpandable));
 
