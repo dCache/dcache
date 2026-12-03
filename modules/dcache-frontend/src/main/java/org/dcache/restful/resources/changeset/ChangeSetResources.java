@@ -16,6 +16,7 @@ import jakarta.inject.Named;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.GET;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
@@ -271,8 +272,26 @@ public final class ChangeSetResources {
         }
 
         changeSet.put("status", "APPLIED");
-        changeSetStore.update(id, changeSet, version);
+        // applied change sets are numbered separately, so keep the id it was applied as
+        changeSet.put("changeSetId", id);
+        changeSetStore.applied(id, changeSet, version);
         return successfulResponse(Response.Status.OK);
+    }
+
+    @GET
+    @Operation(summary = "List all applied change sets, oldest first. Requires admin role.")
+    @ApiResponses({
+          @ApiResponse(responseCode = "200", description = "OK"),
+          @ApiResponse(responseCode = "403", description = "Change set command only accessible to admin users."),
+          @ApiResponse(responseCode = "500", description = "Internal Server Error"),
+    })
+    @Path("/applied")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response getAppliedChangeSets() {
+
+        RequestUser.checkAdmin("Change set command only accessible to admin users.");
+
+        return Response.ok(new JSONArray(changeSetStore.getApplied()).toString()).build();
     }
 
 }

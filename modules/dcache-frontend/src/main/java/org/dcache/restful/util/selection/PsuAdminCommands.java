@@ -103,6 +103,9 @@ public class PsuAdminCommands {
                 || message.contains("not member of") || message.contains("not a subgroup of")) {
             throw new NotFoundException(message);
         }
-        throw new ClientErrorException(Response.Status.CONFLICT);
+        if (target.getMessage() == null) {
+            throw new ClientErrorException(Response.Status.CONFLICT);
+        }
+        throw new ClientErrorException(message, Response.Status.CONFLICT);
     }
 }
