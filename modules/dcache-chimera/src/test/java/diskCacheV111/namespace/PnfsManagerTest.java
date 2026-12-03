@@ -752,7 +752,12 @@ public class PnfsManagerTest {
     public void testUpdateAtimeOnGetFileAttributes() throws ChimeraFsException {
 
         FsInode inode = _fs.createFile("/file1");
+        // A historical access time avoids depending on crossing a millisecond boundary.
+        Stat initial = new Stat();
+        initial.setATime(0L);
+        inode.setStat(initial);
         Stat stat_before = inode.stat();
+        assertEquals(0L, stat_before.getATime());
         _pnfsManager.setAtimeGap(0);
 
         PnfsGetFileAttributes message = new PnfsGetFileAttributes(new PnfsId(inode.getId()),
@@ -760,16 +765,21 @@ public class PnfsManagerTest {
         message.setUpdateAtime(true);
 
         _pnfsManager.getFileAttributes(message);
+        assertEquals(0, message.getReturnCode());
         Stat stat_after = inode.stat();
 
-        assertTrue("atime is not updated", stat_after.getATime() != stat_before.getATime());
+        assertTrue("atime is not updated", stat_after.getATime() > stat_before.getATime());
     }
 
     @Test
     public void testNoAtimeUpdateOnGetFileAttributesNegativeGap() throws ChimeraFsException {
 
         FsInode inode = _fs.createFile("/file1");
+        Stat initial = new Stat();
+        initial.setATime(0L);
+        inode.setStat(initial);
         Stat stat_before = inode.stat();
+        assertEquals(0L, stat_before.getATime());
         _pnfsManager.setAtimeGap(-1);
 
         PnfsGetFileAttributes message = new PnfsGetFileAttributes(new PnfsId(inode.getId()),
@@ -777,6 +787,7 @@ public class PnfsManagerTest {
         message.setUpdateAtime(true);
 
         _pnfsManager.getFileAttributes(message);
+        assertEquals(0, message.getReturnCode());
         Stat stat_after = inode.stat();
 
         assertTrue("atime is updated, but shouldn't",
