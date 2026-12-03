@@ -2,6 +2,7 @@ package dmg.cells.nucleus;
 
 import static java.util.stream.Collectors.toList;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ArrayListMultimap;
 import com.google.common.collect.LinkedHashMultimap;
 import com.google.common.collect.ListMultimap;
@@ -23,6 +24,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import org.dcache.util.ColumnWriter;
 
 public class CellRoutingTable implements Serializable {
@@ -197,6 +199,12 @@ public class CellRoutingTable implements Serializable {
     }
 
     public CellRoute find(CellAddressCore addr, Optional<String> zone, boolean allowRemote) {
+        return find(addr, zone, allowRemote, ThreadLocalRandom::current);
+    }
+
+    @VisibleForTesting
+    CellRoute find(CellAddressCore addr, Optional<String> zone, boolean allowRemote,
+          Supplier<Random> randomSource) {
         String cellName = addr.getCellName();
         String domainName = addr.getCellDomainName();
         Optional<CellRoute> route;
@@ -213,7 +221,7 @@ public class CellRoutingTable implements Serializable {
             //
             synchronized (_queue) {
                 List<CellRoute> routes = _queue.get(cellName);
-                Random random = ThreadLocalRandom.current();
+                Random random = randomSource.get();
                 if (!allowRemote) {
                     CellRoute[] localRoutes =
                           routes.stream().filter(r -> !r.getTarget().isDomainAddress())
