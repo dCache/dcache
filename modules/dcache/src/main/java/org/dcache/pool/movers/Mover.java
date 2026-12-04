@@ -62,6 +62,13 @@ public interface Mover<T extends ProtocolInfo> {
     long getTransferTime();
 
     /**
+     * Returns how long this mover waited in the pool's mover queue before it was executed.
+     *
+     * @return queue time in milliseconds, or zero if the mover has not been executed.
+     */
+    long getQueueTime();
+
+    /**
      * Number of bytes transferred by this mover.
      */
     long getBytesTransferred();
@@ -191,6 +198,24 @@ public interface Mover<T extends ProtocolInfo> {
     }
 
     /**
+     * Whether this mover waits for the remote party to connect to it.  Such a mover has no data
+     * connection, and therefore no network flow, until {@link #getRemoteEndpoint()} returns a
+     * value.
+     */
+    default boolean isPassive() {
+        return false;
+    }
+
+    /**
+     * Whether this mover connects to the remote party itself and reports that connection through
+     * {@link #getLocalEndpoint()}.  Such a mover has no data connection, and therefore no network
+     * flow, until {@link #getLocalEndpoint()} returns a value.
+     */
+    default boolean isActive() {
+        return false;
+    }
+
+    /**
      * Provide the expected total number of bytes transferred for this transfer, if known.  Returns
      * null if this value is unknown.
      */
@@ -204,4 +229,14 @@ public interface Mover<T extends ProtocolInfo> {
      * to access the mover.
      */
     Optional<InetSocketAddress> getLocalEndpoint();
+
+    /**
+     * Returns the {@link Optional} containing {@link InetSocketAddress} of the remote endpoint of
+     * the connection that carries the data, if the mover established that connection itself
+     * and knows it.  This may differ from the address in the protocol info, for example if the
+     * remote server redirected the request.
+     */
+    default Optional<InetSocketAddress> getRemoteEndpoint() {
+        return Optional.empty();
+    }
 }

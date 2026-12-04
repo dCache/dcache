@@ -190,6 +190,7 @@ public class DefaultPostTransferService extends AbstractCellComponent implements
         info.setP2P(mover.isPoolToPoolTransfer());
         info.setFileSize(fileSize);
         info.setResult(mover.getErrorCode(), mover.getErrorMessage());
+        info.setTimeQueued(mover.getQueueTime());
         info.setTransferAttributes(mover.getBytesTransferred(),
               mover.getTransferTime(),
               mover.getProtocolInfo());
@@ -258,8 +259,19 @@ public class DefaultPostTransferService extends AbstractCellComponent implements
                   protocolName(mover),
                   mover.getFileAttributes().getPnfsId(),
                   transferTag(mover));
+        } else if (hasNoDataConnection(mover)) {
+            // Nobody connected to the mover, or the mover failed before it connected to the
+            // remote party: there was no flow and no start marker was sent.
+            SCITAGS_LOGGER.debug(
+                  "scitags lifecycle=end skip reason=no-data-connection protocol={} pnfsid={} transferTag={}",
+                  protocolName(mover),
+                  mover.getFileAttributes().getPnfsId(),
+                  transferTag(mover));
         } else {
-            InetSocketAddress remoteEndpoint = ipProtocolInfo.getSocketAddress();
+            // Prefer the endpoint of the connection the mover made, as reported in the start
+            // marker; the address in the protocol info is the one the door resolved.
+            InetSocketAddress remoteEndpoint = mover.getRemoteEndpoint()
+                  .orElseGet(ipProtocolInfo::getSocketAddress);
             if (remoteEndpoint == null) {
                 SCITAGS_LOGGER.debug(
                       "scitags lifecycle=end skip reason=no-remote-endpoint protocol={} pnfsid={} transferTag={}",
@@ -305,6 +317,16 @@ public class DefaultPostTransferService extends AbstractCellComponent implements
         }
 
         _door.notify(mover.getPathToDoor(), finished);
+    }
+
+    private static boolean hasNoDataConnection(Mover<?> mover) {
+        if (mover.isPassive()) {
+            return mover.getRemoteEndpoint().isEmpty();
+        }
+        if (mover.isActive()) {
+            return mover.getLocalEndpoint().isEmpty();
+        }
+        return false;
     }
 
     private Optional<InetSocketAddress> deriveLocalEndpoint(InetSocketAddress remoteEndpoint) {
