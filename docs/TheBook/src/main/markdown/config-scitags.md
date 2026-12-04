@@ -288,8 +288,22 @@ Main JSON sections:
 - `usage` (`received`, `sent`)
 - optional `storage-stats` when `pool.firefly.storage-statistics=true`
 
-For end markers, `start-time` is reconstructed from mover submit time and `end-time`
-is derived as `start-time + max(connectionTime, 0)`.
+The `storage-stats` section of an end marker holds:
+
+| Key | Meaning |
+|-----|---------|
+| `bytes-transferred` | bytes moved by the mover |
+| `connection-time` | duration of the transfer in milliseconds |
+| `read-bw`, `write-bw` | mean disk read and write rate in bytes per second while the mover was reading or writing |
+| `read-active`, `read-idle`, `write-active`, `write-idle` | time spent in, and between, disk reads and writes (ISO-8601 duration, or `"0"` if not measured) |
+| `result-code` | return code of the transfer; `0` is success |
+| `file-size` | size of the file in bytes; compare with `bytes-transferred` to recognise a partial transfer |
+| `io-mode` | `write` if the pool received the file, `read` if it sent it |
+| `queue-time` | time the request waited in the pool's mover queue, in milliseconds |
+| `pool-name` | name of the pool that served the transfer |
+
+For end markers sent by a pool, `end-time` is the time the transfer finished and
+`start-time` is derived as `end-time - max(connectionTime, 0)`.
 
 Test schema file:
 
