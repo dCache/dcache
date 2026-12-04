@@ -20,6 +20,7 @@ import diskCacheV111.vehicles.IpProtocolInfo;
 import diskCacheV111.vehicles.ProtocolInfo;
 import diskCacheV111.vehicles.RemoteHttpDataTransferProtocolInfo;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -37,6 +38,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import javax.annotation.concurrent.GuardedBy;
@@ -56,6 +58,7 @@ import org.apache.http.client.methods.HttpGet;
 import org.apache.http.client.methods.HttpHead;
 import org.apache.http.client.methods.HttpPut;
 import org.apache.http.client.protocol.HttpClientContext;
+import org.apache.http.entity.HttpEntityWrapper;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.conn.ConnectionShutdownException;
 import org.apache.http.protocol.HttpContext;
@@ -145,6 +148,7 @@ public class RemoteHttpDataTransferProtocol implements MoverProtocol,
 
     private static final Logger LOGGER =
           LoggerFactory.getLogger(RemoteHttpDataTransferProtocol.class);
+    private static final Logger SCITAGS_LOGGER = LoggerFactory.getLogger("org.dcache.scitags");
 
     /**
      * Maximum time to wait when establishing a connection.
@@ -216,7 +220,9 @@ public class RemoteHttpDataTransferProtocol implements MoverProtocol,
 
     private Long _expectedTransferSize;
 
-    private InetSocketAddress _localEndpoint;
+    private volatile InetSocketAddress _localEndpoint;
+    private volatile InetSocketAddress _remoteEndpoint;
+    private final AtomicBoolean _connectionReported = new AtomicBoolean();
     private final TransferLifeCycle _transferLifeCycle;
     private Subject _subject;
     private boolean _startMarkerSent;
@@ -552,9 +558,6 @@ public class RemoteHttpDataTransferProtocol implements MoverProtocol,
         HttpGet get = buildGetRequest(info, deadline);
         CloseableHttpResponse response = _client.execute(get, context);
 
-        _localEndpoint = localAddress().orElse(null);
-        startFlowMarker();
-
         boolean isSuccessful = false;
         try {
             while (shouldRetry(response) && System.currentTimeMillis() < deadline) {
@@ -562,8 +565,12 @@ public class RemoteHttpDataTransferProtocol implements MoverProtocol,
 
                 response.close();
                 get = buildGetRequest(info, deadline);
-                response = _client.execute(get);
+                // Use the same context, so that the endpoints describe this request's
+                // connection: the server may have closed the previous one.
+                response = _client.execute(get, context);
             }
+
+            onConnected();
 
             int statusCode = response.getStatusLine().getStatusCode();
             String reason = response.getStatusLine().getReasonPhrase();
@@ -618,8 +625,6 @@ public class RemoteHttpDataTransferProtocol implements MoverProtocol,
                       redirectionCount > 0 ? REDIRECTED_REQUEST : INITIAL_REQUEST);
 
                 try (CloseableHttpResponse response = _client.execute(put, context)) {
-                    _localEndpoint = localAddress().orElse(null);
-                    startFlowMarker();
                     StatusLine status = response.getStatusLine();
                     switch (status.getStatusCode()) {
                         case 200: /* OK (not actually a valid response from PUT) */
@@ -720,7 +725,16 @@ public class RemoteHttpDataTransferProtocol implements MoverProtocol,
               .setSocketTimeout(0)
               .build());
         addHeadersToRequest(info, put, flags);
-        put.setEntity(new RepositoryChannelEntity(_channel));
+        put.setEntity(new HttpEntityWrapper(new RepositoryChannelEntity(_channel)) {
+            @Override
+            public void writeTo(OutputStream out) throws IOException {
+                // The request is only complete once all data is sent, which is too late to
+                // learn about the connection.  With expect-continue, the entity is not
+                // written to a server that redirects the request.
+                onConnected();
+                super.writeTo(out);
+            }
+        });
 
         long size = put.getEntity().getContentLength();
         if (size != -1) {
@@ -1004,6 +1018,32 @@ public class RemoteHttpDataTransferProtocol implements MoverProtocol,
         return _expectedTransferSize;
     }
 
+    /**
+     * Called when the connection that carries the file's data is known: for a download, after
+     * the response headers have been received; for an upload, just before the first byte of
+     * the file is sent.  The remote server may have redirected the request, and its name may
+     * resolve to several addresses, so both endpoints are taken from the connection rather
+     * than from the transfer's URL.
+     */
+    private void onConnected() {
+        if (!_connectionReported.compareAndSet(false, true)) {
+            // The file is being sent again, on a connection other than the reported one.
+            SCITAGS_LOGGER.debug(
+                  "scitags event=connection-unreported reason=data-sent-again remote={} local={}",
+                  remoteAddress().map(Object::toString).orElse("-"),
+                  localAddress().map(Object::toString).orElse("-"));
+            return;
+        }
+        _localEndpoint = localAddress().orElse(null);
+        _remoteEndpoint = remoteAddress().orElse(null);
+        startFlowMarker();
+    }
+
+    @Override
+    public boolean isActive() {
+        return true;
+    }
+
     private void startFlowMarker() {
         if (_startMarkerSent || _localEndpoint == null || _subject == null) {
             return;
@@ -1014,7 +1054,9 @@ public class RemoteHttpDataTransferProtocol implements MoverProtocol,
             return;
         }
 
-        InetSocketAddress remoteEndpoint = ipInfo.getSocketAddress();
+        InetSocketAddress remoteEndpoint = _remoteEndpoint != null
+              ? _remoteEndpoint
+              : ipInfo.getSocketAddress();
         if (remoteEndpoint == null) {
             return;
         }
@@ -1027,5 +1069,10 @@ public class RemoteHttpDataTransferProtocol implements MoverProtocol,
     @Override
     public Optional<InetSocketAddress> getLocalEndpoint() {
         return Optional.ofNullable(_localEndpoint);
+    }
+
+    @Override
+    public Optional<InetSocketAddress> getRemoteEndpoint() {
+        return Optional.ofNullable(_remoteEndpoint);
     }
 }
