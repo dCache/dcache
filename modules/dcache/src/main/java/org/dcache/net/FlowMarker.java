@@ -47,8 +47,6 @@ public class FlowMarker {
          */
         private final static String DCACHE_RELEASE = "dCache/" + Version.of(FlowMarker.class).getVersion();
 
-        private String application;
-
         private final JSONObject payload = new JSONObject();
         private final JSONObject lifecycle = new JSONObject();
         private final JSONObject context = new JSONObject();
@@ -98,10 +96,13 @@ public class FlowMarker {
 
         /**
          * Set the transfer protocol as the application. The firefly reports it followed by
-         * the dCache release, e.g. {@code "https dCache/11.2.10"}.
+         * the dCache release, e.g. {@code "https dCache/11.2.10"}. Without it, the firefly
+         * reports the dCache release alone.
          */
-        public FlowMarkerBuilder wittApplication(String app) {
-            application = app;
+        public FlowMarkerBuilder withApplication(String app) {
+            if (app != null && !app.isBlank()) {
+                context.put("application", app + " " + DCACHE_RELEASE);
+            }
             return this;
         }
 
@@ -188,9 +189,9 @@ public class FlowMarker {
                     throw new IllegalArgumentException("State can be 'start', 'ongoing' or 'end'");
             }
 
-            context.put("application", application == null || application.isBlank()
-                  ? DCACHE_RELEASE
-                  : application + " " + DCACHE_RELEASE);
+            if (!context.has("application")) {
+                context.put("application", DCACHE_RELEASE);
+            }
 
             payload.put("version", VERSION);
             payload.put("flow-lifecycle", lifecycle);
