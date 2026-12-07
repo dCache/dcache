@@ -73,7 +73,7 @@ public class FlowMarkerStorageStatsTest {
               .withFinishedAt(Instant.now())
               .withExperimentId(2)
               .withActivityId(1)
-              .wittApplication("https")
+              .withApplication("https")
               .withProtocol("tcp")
               .withAFI("ipv4")
               .withDestination(new InetSocketAddress(InetAddress.getLoopbackAddress(), 1234))

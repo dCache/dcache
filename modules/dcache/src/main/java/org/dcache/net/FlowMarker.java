@@ -25,6 +25,7 @@ import java.net.InetSocketAddress;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 
+import org.dcache.util.Version;
 import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,6 +40,12 @@ public class FlowMarker {
     public static class FlowMarkerBuilder {
 
         private final static int VERSION = 1;
+
+        /**
+         * The dCache release that sends the firefly, appended to {@code context.application}
+         * so that a consumer can tell which conventions the firefly follows.
+         */
+        private final static String DCACHE_RELEASE = "dCache/" + Version.of(FlowMarker.class).getVersion();
 
         private final JSONObject payload = new JSONObject();
         private final JSONObject lifecycle = new JSONObject();
@@ -87,8 +94,15 @@ public class FlowMarker {
             return this;
         }
 
-        public FlowMarkerBuilder wittApplication(String app) {
-            context.put("application", app);
+        /**
+         * Set the transfer protocol as the application. The firefly reports it followed by
+         * the dCache release, e.g. {@code "https dCache/11.2.10"}. Without it, the firefly
+         * reports the dCache release alone.
+         */
+        public FlowMarkerBuilder withApplication(String app) {
+            if (app != null && !app.isBlank()) {
+                context.put("application", app + " " + DCACHE_RELEASE);
+            }
             return this;
         }
 
@@ -130,11 +144,15 @@ public class FlowMarker {
             return this;
         }
 
-        public FlowMarkerBuilder withUsage(double bytesRead, double bytesWritten) {
-            // approx. - assumes bytesWritten to disk are bytes "received" over the network
-            // and bytesRead from disk are bytes "sent" to the network
-            usage.put("received", Double.isFinite(bytesWritten) ? (long) bytesWritten : 0L);
-            usage.put("sent", Double.isFinite(bytesRead) ? (long) bytesRead : 0L);
+        /**
+         * The bytes that crossed the flow, counted from the side of its source.
+         *
+         * @param sent     bytes the source sent to the destination: the data of the transfer
+         * @param received bytes the source received from the destination
+         */
+        public FlowMarkerBuilder withUsage(double sent, double received) {
+            usage.put("received", Double.isFinite(received) ? (long) received : 0L);
+            usage.put("sent", Double.isFinite(sent) ? (long) sent : 0L);
             return this;
         }
 
@@ -169,6 +187,10 @@ public class FlowMarker {
                     break;
                 default:
                     throw new IllegalArgumentException("State can be 'start', 'ongoing' or 'end'");
+            }
+
+            if (!context.has("application")) {
+                context.put("application", DCACHE_RELEASE);
             }
 
             payload.put("version", VERSION);
