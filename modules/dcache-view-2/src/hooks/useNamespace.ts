@@ -1,19 +1,28 @@
-import {useQuery, type UseQueryResult} from '@tanstack/react-query'
-import type {FileAttributes, FileMetadataRequest} from "../types/types.ts";
-import {fileAttributes, ls} from '../api/namespace.ts'
+import {useInfiniteQuery, useQuery, type UseInfiniteQueryResult, type UseQueryResult} from '@tanstack/react-query'
+import type {FileAttributes, NameSpaceRequest} from "../types/types.ts";
+import {fileAttributes, lsPage} from '../api/namespace.ts'
 import {buildHeaders} from '../api/util.ts'
 
-export function useMetadata(request: FileMetadataRequest): UseQueryResult<FileAttributes, Error> {
+const PAGE_SIZE = 100;
+
+export function useMetadata(request: NameSpaceRequest): UseQueryResult<FileAttributes, Error> {
     return useQuery({
         queryKey: ['metadata', request.pnfsId ?? request.path],
         queryFn: () => fileAttributes(request, buildHeaders(request.upauth))
     })
 }
 
-export function useDirectoryListing(request: FileMetadataRequest): UseQueryResult<FileAttributes[], Error> {
-    return useQuery({
+export function useDirectoryListing(request: NameSpaceRequest): UseInfiniteQueryResult<FileAttributes[], Error> {
+    return useInfiniteQuery({
         queryKey: ['directory-listing', request.path],
-        queryFn: () => fileAttributes(request, buildHeaders(request.upauth)),
-        select: ls // result of fileAttributes() into ls and reshape the return type to FileAttributes[]
+        queryFn: ({pageParam}) => lsPage({
+            ...request,
+            metadataRequest: {scope: 'partial', offset: pageParam, limit: PAGE_SIZE}
+        }),
+        initialPageParam: 0,
+        // a short page means the directory has no more children
+        getNextPageParam: (lastPage, allPages) =>
+            lastPage.length < PAGE_SIZE ? undefined : allPages.length * PAGE_SIZE,
+        select: (data) => data.pages.flat() // all loaded pages as one FileAttributes[]
     });
 }

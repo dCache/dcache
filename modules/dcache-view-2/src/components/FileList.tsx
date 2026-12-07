@@ -1,10 +1,16 @@
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
+import {useVirtualizer} from '@tanstack/react-virtual';
 import {useDirectoryListing} from "../hooks/useNamespace.ts";
 import {useAuthStore} from "../store/authStore.ts";
 import {FileListItem} from "./FileListItem.tsx";
 import {Button} from "./Button.tsx";
 import {Breadcrumbs} from "./Breadcrumbs.tsx";
 import type {FileAttributes} from "../types/types.ts";
+
+const ROW_HEIGHT = 36;
+// load the next page once the visible window is this many rows away from the end of the loaded entries
+// these values are for development state and will be reviewed / changed for final UI design
+const PREFETCH_ROWS = 20;
 
 function childPath(dir: string, name: string): string {
     return dir === "/" ? `/${name}` : `${dir}/${name}`;
@@ -19,13 +25,27 @@ export function FileList() {
     const [dir, setDir] = useState<string>("/");
     const upauth = useAuthStore(state => state.upauth);
 
-    const {data: entries, isPending, error} = useDirectoryListing({
+    const {data: entries, isPending, error, fetchNextPage, hasNextPage, isFetchingNextPage} = useDirectoryListing({
         path: dir,
-        upauth: upauth ? `Basic ${upauth}` : undefined,
-        scope: 'partial',
-        limit: 'max',
-        offset: 0
+        upauth: upauth ? `Basic ${upauth}` : undefined
     });
+    const loadedCount = entries?.length ?? 0;
+
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const virtualizer = useVirtualizer({
+        count: loadedCount,
+        getScrollElement: () => scrollRef.current,
+        estimateSize: () => ROW_HEIGHT
+    });
+    const visibleRows = virtualizer.getVirtualItems();
+    const lastVisibleIndex = visibleRows.length > 0 ? visibleRows[visibleRows.length - 1].index : -1;
+
+    useEffect(() => {
+        if (lastVisibleIndex >= 0 && lastVisibleIndex >= loadedCount - PREFETCH_ROWS
+                && hasNextPage && !isFetchingNextPage) {
+            void fetchNextPage();
+        }
+    }, [lastVisibleIndex, loadedCount, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
     if (isPending) return <p>Loading {dir} …</p>;
     if (error) return <p className="form-error">Could not list {dir}: {error.message}</p>;
@@ -39,16 +59,28 @@ export function FileList() {
             {entries.length === 0 ? (
                 <p>This directory is empty.</p>
             ) : (
-                <ul className="file-list">
-                    {entries.map((entry: FileAttributes) => (
-                        <li key={entry.pnfsId}>
-                            <FileListItem
-                                entry={entry}
-                                onOpenDir={(name: string) => setDir(childPath(dir, name))}
-                            />
-                        </li>
-                    ))}
-                </ul>
+                // key: a new directory gets a fresh scroll container, so it starts at the top
+                <div key={dir} ref={scrollRef} className="file-list__viewport">
+                    <ul className="file-list" style={{height: virtualizer.getTotalSize()}}>
+                        {visibleRows.map((row) => {
+                            const entry: FileAttributes = entries[row.index];
+                            return (
+                                <li
+                                    key={entry.pnfsId}
+                                    data-index={row.index}
+                                    ref={virtualizer.measureElement}
+                                    className="file-list__row"
+                                    style={{transform: `translateY(${row.start}px)`}}
+                                >
+                                    <FileListItem
+                                        entry={entry}
+                                        onOpenDir={(name: string) => setDir(childPath(dir, name))}
+                                    />
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </div>
             )}
         </div>
     );

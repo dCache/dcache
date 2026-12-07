@@ -11,20 +11,28 @@ function entry(fileName: string, fileType: FileAttributes['fileType']): FileAttr
 
 // directory path -> entries returned by the backend
 const tree: Record<string, FileAttributes[]> = {
-    '/': [entry('a', 'DIR'), entry('readme.txt', 'REGULAR')],
+    '/': [entry('a', 'DIR'), entry('readme.txt', 'REGULAR'), entry('big', 'DIR')],
     '/a': [entry('b', 'DIR')],
     '/a/b': [entry('deep.txt', 'REGULAR')],
+    '/big': Array.from({ length: 250 }, (_, i) => entry(`file-${i}`, 'REGULAR')),
 };
 
 const fetchMock = vi.fn((request: Request) => {
-    const path = decodeURIComponent(new URL(request.url).pathname.replace(/^.*\/api\/v1\/namespace/, ''));
-    const body = { fileType: 'DIR', pnfsId: `id-${path}`, children: tree[path] };
+    const url = new URL(request.url);
+    const path = decodeURIComponent(url.pathname.replace(/^.*\/api\/v1\/namespace/, ''));
+    const offset = Number(url.searchParams.get('offset'));
+    const limit = Number(url.searchParams.get('limit'));
+    const body = { fileType: 'DIR', pnfsId: `id-${path}`, children: tree[path].slice(offset, offset + limit) };
     return Promise.resolve({ ok: true, json: () => Promise.resolve(body) } as unknown as Response);
 });
 
 function requestedPaths(): string[] {
     return fetchMock.mock.calls.map(([request]) =>
         new URL(request.url).pathname.replace(/^.*\/api\/v1\/namespace/, ''));
+}
+
+function requestedOffsets(): number[] {
+    return fetchMock.mock.calls.map(([request]) => Number(new URL(request.url).searchParams.get('offset')));
 }
 
 function renderFileList() {
@@ -40,9 +48,17 @@ beforeEach(() => {
     fetchMock.mockClear();
     vi.stubGlobal('fetch', fetchMock);
     useAuthStore.setState({ upauth: 'dXNlcjpwYXNz' });
+    // happy-dom has no layout: give the scroll container a 600px window and each row 36px,
+    // otherwise the virtualiser sees an empty window and renders no rows
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(36);
 });
 
-afterEach(cleanup);
+afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+});
 
 describe('FileList', () => {
     test('starts at root and opens a directory on click', async () => {
@@ -82,5 +98,21 @@ describe('FileList', () => {
         await screen.findByText('readme.txt');
 
         expect(fetchMock.mock.calls[0][0].headers.get('Authorization')).toBe('Basic dXNlcjpwYXNz');
+    });
+
+    test('loads the next page only when scrolling past the loaded entries', async () => {
+        renderFileList();
+        fireEvent.click(await screen.findByRole('button', { name: /big$/ }));
+        expect(await screen.findByText('file-0')).toBeTruthy();
+
+        expect(requestedOffsets()).toEqual([0, 0]);   // '/' and the first page of '/big'
+        expect(screen.queryByText('file-99')).toBeNull();   // loaded but outside the window
+
+        const viewport = document.querySelector('.file-list__viewport') as HTMLElement;
+        viewport.scrollTop = 100 * 36;
+        fireEvent.scroll(viewport);
+
+        expect(await screen.findByText('file-110')).toBeTruthy();
+        expect(requestedOffsets()).toEqual([0, 0, 100]);
     });
 });

@@ -156,10 +156,23 @@
 }
 
 /* ── File list ──────────────────────────────────────────────── */
+.file-list__viewport {
+  height: 600px;
+  overflow: auto;
+}
+
 .file-list {
+  position: relative;
   list-style: none;
   margin: 0;
   padding: 0;
+}
+
+.file-list__row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
 }
 
 .file-list__item {

@@ -43,6 +43,22 @@ export function ls(file: FileAttributes): FileAttributes[]{
     return file.children;
 }
 
+export async function lsPage(r: NameSpaceRequest): Promise<FileAttributes[]> {
+    if (!r.path) {
+        throw new TypeError("provided NameSpaceRequest has no path set")
+    }
+    if (!r.metadataRequest) {
+        throw new TypeError("no metadata request is configured");
+    }
+    if (r.metadataRequest.limit === 'max') {
+        throw new TypeError("a page needs a numeric limit, not 'max'");
+    }
+    const dir = await fileAttributes(
+        {...r, metadataRequest: {...r.metadataRequest, scope: 'partial'}},
+        buildHeaders(r.upauth));
+    return ls(dir);
+}
+
 export async function mv(r: NameSpaceRequest, destination: string) {
     if (!r.path) {
         throw new TypeError("provided FileMetaDataRequest has no path set")
