@@ -112,6 +112,21 @@ export async function getFileLabels(r: NameSpaceRequest): Promise<string[]> {
     return attributes.labels ?? [];
 }
 
+/** Deletes a file or an empty directory: DELETE /api/v1/namespace{path}. */
+export async function rm(r: NameSpaceRequest) {
+    if (!r.path) {
+        throw new TypeError("provided NameSpaceRequest has no path set")
+    }
+    const response = await fetch(new Request(`${endpoint}namespace${r.path}`, {
+        method: "DELETE",
+        headers: buildHeaders(r.upauth),
+        credentials: "include"
+    }));
+    if (!response.ok) {
+        throw new Error(`${response.status}: ${response.statusText}`)
+    }
+}
+
 /** POST /api/v1/namespace{path} with the given body. r.upauth is the full header value ("Basic ..."). */
 export async function postNameSpaceRequest(body: BodyInit, r: NameSpaceRequest) {
     const response = await fetch(new Request(`${endpoint}namespace${r.path}`, {

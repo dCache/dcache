@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { fileAttributes, getFileLabels, ls, mkdir, mv, postNameSpaceRequest, removeLabel, rename, setLabel } from '../namespace.ts';
+import { fileAttributes, getFileLabels, ls, mkdir, mv, postNameSpaceRequest, removeLabel, rename, rm, setLabel } from '../namespace.ts';
 import { buildHeaders } from '../util.ts';
 import type {FileAttributes, NameSpaceRequest} from '../../types/types.ts';
 
@@ -298,5 +298,38 @@ describe('rename', () => {
 
     test('throws on missing path', async () => {
         await expect(rename(mockRequest, 'new.dat')).rejects.toThrow(TypeError);
+    });
+});
+
+describe('rm', () => {
+    beforeEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test('sends DELETE to namespace path', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, { status: 'success' }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await rm({ ...mockRequest, path: '/some/path/file' });
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const request: Request = fetchMock.mock.calls[0][0];
+        expect(request.method).toBe('DELETE');
+        expect(request.url).toContain('api/v1/namespace/some/path/file');
+        expect(request.headers.get('Authorization')).toBe('admin:admin');
+    });
+
+    test('throws on non-ok response', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeResponse(false, null, 400, 'Bad Request')));
+
+        await expect(rm({ ...mockRequest, path: '/some/dir' })).rejects.toThrow('400: Bad Request');
+    });
+
+    test('rejects when path is missing, without sending a request', async () => {
+        const fetchMock = vi.fn();
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(rm(mockRequest)).rejects.toThrow(TypeError);
+        expect(fetchMock).not.toHaveBeenCalled();
     });
 });
