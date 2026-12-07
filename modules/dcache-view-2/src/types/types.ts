@@ -21,6 +21,10 @@ export interface FileAttributes {
     labels: string[] | null;
     qosPolicy: string | null;
     qosState: number | null;
+    /** Where the file is now (disk, tape, disk+tape, volatile). Only returned with ?qos=true. */
+    currentQos?: string;
+    /** Where the file is moving to. Only set while it is in transition. */
+    targetQos?: string;
     locations: string[] | null;
     children?: FileAttributes[];
 }
@@ -77,4 +81,9 @@ export interface ViewConfig {
     'dcache-view.oidc-authz-endpoint-extra'?: string;
     'dcache-view.oidc-callback-path': string;
     [key: string]: string | undefined;
+}
+
+export interface QosRequest {
+    path: string;
+    upauth?: string;
 }
