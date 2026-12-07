@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { fileAttributes, ls, mkdir, mv, postNameSpaceRequest, rename } from '../namespace.ts';
+import { fileAttributes, getFileLabels, ls, mkdir, mv, postNameSpaceRequest, removeLabel, rename, setLabel } from '../namespace.ts';
 import { buildHeaders } from '../util.ts';
 import type {FileAttributes, NameSpaceRequest} from '../../types/types.ts';
 
@@ -164,6 +164,85 @@ describe('postNameSpaceRequest', () => {
 
         await expect(postNameSpaceRequest('{}', { ...mockRequest, path: '/some/path' }))
             .rejects.toThrow('403: Forbidden');
+    });
+});
+
+describe('setLabel', () => {
+    const r: NameSpaceRequest = { path: '/some/path/file', upauth: 'Basic dXNlcjpwYXNz' };
+
+    beforeEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test('sends POST to namespace path with set-label body', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, { status: 'success' }, 201, 'Created'));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await setLabel(r, 'run2026');
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const request: Request = fetchMock.mock.calls[0][0];
+        expect(request.method).toBe('POST');
+        expect(request.url).toContain('namespace/some/path/file');
+        expect(await request.json()).toEqual({ action: 'set-label', label: 'run2026' });
+    });
+
+    test('sends Authorization header when upauth is set', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, { status: 'success' }, 201, 'Created'));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await setLabel(r, 'run2026');
+
+        const request: Request = fetchMock.mock.calls[0][0];
+        expect(request.headers.get('Authorization')).toBe('Basic dXNlcjpwYXNz');
+    });
+
+    test('throws on non-ok response', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeResponse(false, null, 404, 'Not Found')));
+
+        await expect(setLabel(r, 'run2026')).rejects.toThrow('404: Not Found');
+    });
+});
+
+describe('removeLabel', () => {
+    beforeEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test('sends POST to namespace path with rm-label body', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, { status: 'success' }, 201, 'Created'));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await removeLabel({ path: '/some/path/file', upauth: 'Basic dXNlcjpwYXNz' }, 'run2026');
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const request: Request = fetchMock.mock.calls[0][0];
+        expect(request.method).toBe('POST');
+        expect(request.url).toContain('namespace/some/path/file');
+        expect(await request.json()).toEqual({ action: 'rm-label', label: 'run2026' });
+    });
+});
+
+describe('getFileLabels', () => {
+    beforeEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test('sends GET with labels=true and returns labels', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, { fileType: 'REGULAR', labels: ['a', 'b'] }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(getFileLabels({ path: '/some/path/file' })).resolves.toEqual(['a', 'b']);
+
+        const request: Request = fetchMock.mock.calls[0][0];
+        expect(request.method).toBe('GET');
+        expect(request.url).toContain('namespace/some/path/file?labels=true');
+    });
+
+    test('returns empty array when labels are missing', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeResponse(true, { fileType: 'REGULAR', labels: null })));
+
+        await expect(getFileLabels({ path: '/some/path/file' })).resolves.toEqual([]);
     });
 });
 

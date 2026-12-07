@@ -83,6 +83,36 @@ export async function rename(r: NameSpaceRequest, newName: string) {
     await mv(r, destination);
 }
 
+/** Adds a label to a file. */
+export async function setLabel(r: NameSpaceRequest, label: string) {
+    if (!r.path) {
+        throw new TypeError("provided NameSpaceRequest has no path set")
+    }
+    const body = JSON.stringify({action: "set-label", label: label});
+    await postNameSpaceRequest(body, r);
+}
+
+/** Removes a label from a file. */
+export async function removeLabel(r: NameSpaceRequest, label: string) {
+    if (!r.path) {
+        throw new TypeError("provided NameSpaceRequest has no path set")
+    }
+    const body = JSON.stringify({action: "rm-label", label: label});
+    await postNameSpaceRequest(body, r);
+}
+
+/** Returns the labels of a file, or [] if it has none. */
+export async function getFileLabels(r: NameSpaceRequest): Promise<string[]> {
+    const response = await fetch(new Request(`${endpoint}namespace${r.path}?labels=true`, {
+        headers: buildHeaders(r.upauth),
+        credentials: "include"
+    }));
+    await throwOnError(response);
+    const attributes = await response.json() as FileAttributes;
+    return attributes.labels ?? [];
+}
+
+/** POST /api/v1/namespace{path} with the given body. r.upauth is the full header value ("Basic ..."). */
 export async function postNameSpaceRequest(body: BodyInit, r: NameSpaceRequest) {
     const response = await fetch(new Request(`${endpoint}namespace${r.path}`, {
         method: "POST",
@@ -90,7 +120,17 @@ export async function postNameSpaceRequest(body: BodyInit, r: NameSpaceRequest) 
         credentials: "include",
         body: body
     }));
-    if(!response.ok) {
-        throw new Error((`${response.status}: ${response.statusText}`))
+    await throwOnError(response);
+}
+
+/**
+ * Throws "status: statusText - detail" if the response is not ok.
+ * detail comes from the dCache JSON error body, if present and different from statusText.
+ */
+async function throwOnError(response: Response): Promise<void> {
+    if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        const detail = body?.detail && body.detail !== response.statusText ? ` - ${body.detail}` : "";
+        throw new Error(`${response.status}: ${response.statusText}${detail}`);
     }
 }

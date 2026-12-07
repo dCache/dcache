@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { getFileLabels } from '../api/labels.ts';
+import { getFileLabels } from '../api/namespace.ts';
 import { useAuthStore } from '../store/authStore.ts';
 
 /** Query for the labels of a file (key ['labels', path]). */
