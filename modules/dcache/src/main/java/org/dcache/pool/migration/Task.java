@@ -25,6 +25,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.GuardedBy;
 import org.dcache.cells.AbstractMessageCallback;
 import org.dcache.cells.CellStub;
@@ -336,7 +337,7 @@ public class Task {
                     _parameters.maintainAtime ? _atime : null,
                     _parameters.isMetaOnly);
         CellStub.addCallback(_parameters.pool.send(_target, copyReplicaMessage),
-              new Callback<>("copy_"), _parameters.executor);
+              new Callback<>("copy_", _uuid), _parameters.executor);
     }
 
     /**
@@ -355,7 +356,7 @@ public class Task {
                           _source,
                           getPnfsId(),
                           reason)),
-              new Callback<>("cancel_"), _parameters.executor);
+              new Callback<>("cancel_", _uuid), _parameters.executor);
     }
 
     /**
@@ -472,7 +473,7 @@ public class Task {
                     new PoolMigrationPingMessage(_uuid,
                           _source,
                           getPnfsId())),
-              new Callback<>("ping_"),
+              new Callback<>("ping_", _uuid),
               _parameters.executor);
     }
 
@@ -537,12 +538,20 @@ public class Task {
 
         private final String _prefix;
 
+        @Nullable
+        private final UUID _attempt;
+
         public Callback() {
-            _prefix = "";
+            this("");
         }
 
         public Callback(String prefix) {
+            this(prefix, null);
+        }
+
+        public Callback(String prefix, @Nullable UUID attempt) {
             _prefix = prefix;
+            _attempt = attempt;
         }
 
         protected void transition(String name, final Object... arguments) {
@@ -561,6 +570,9 @@ public class Task {
                 if (m != null) {
                     try {
                         synchronized (Task.this) {
+                            if (_attempt != null && !_attempt.equals(_uuid)) {
+                                return;
+                            }
                             m.invoke(_fsm, arguments);
                         }
                     } catch (IllegalAccessException | InvocationTargetException e) {
