@@ -54,6 +54,7 @@ import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.apache.curator.framework.CuratorFramework;
 import org.apache.curator.framework.CuratorFrameworkFactory;
 import org.apache.curator.retry.RetryOneTime;
@@ -95,9 +96,14 @@ public class SpringServiceContext implements AutoCloseable {
         zookeeper = new TestingServer();
         curator = CuratorFrameworkFactory.newClient(zookeeper.getConnectString(),
               new RetryOneTime(100));
-        curator.start();
         context = new GenericXmlApplicationContext();
         try {
+            curator.start();
+            if (!curator.blockUntilConnected(5, TimeUnit.SECONDS)) {
+                throw new IOException("Timed out connecting to in-process ZooKeeper at "
+                      + zookeeper.getConnectString());
+            }
+
             Map<String, Object> environment = serviceProperties(serviceType, overrides);
             RequiredPropertyChecker.register(context);
             context.addBeanFactoryPostProcessor(
