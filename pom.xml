@@ -67,7 +67,7 @@
         <!-- Remember to sync aspectj version in dcache.properties -->
         <version.aspectj>1.9.25.1</version.aspectj>
         <version.smc>7.6.0</version.smc>
-        <version.xerces>2.12.0</version.xerces>
+        <version.xerces>2.12.2</version.xerces>
         <version.jetty>12.1.15</version.jetty>
         <version.xrootd4j>4.6.7</version.xrootd4j>
         <version.jersey>4.0.3</version.jersey>
