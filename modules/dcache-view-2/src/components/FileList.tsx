@@ -4,6 +4,7 @@ import {useDirectoryListing} from "../hooks/useNamespace.ts";
 import {useAuthStore} from "../store/authStore.ts";
 import {FileListItem} from "./FileListItem.tsx";
 import {Breadcrumbs} from "./Breadcrumbs.tsx";
+import {Button} from "./Button.tsx";
 import type {FileAttributes} from "../types/types.ts";
 
 const ROW_HEIGHT = 36;
@@ -53,18 +54,8 @@ export function FileList() {
         <div className="file-list__container">
             <div className="file-list__toolbar">
                 {dir !== "/" && (
-                    <button
-                        type="button"
-                        className="btn btn-ghost btn-icon"
-                        aria-label="Back"
-                        title="Back to parent folder"
-                        onClick={() => setDir(parentPath(dir))}
-                    >
-                        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
-                             strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M13 8H3M7.5 3.5 3 8l4.5 4.5" />
-                        </svg>
-                    </button>
+                    <Button label="Back" icon="arrowLeft" iconOnly title="Back to parent folder"
+                            onClick={() => setDir(parentPath(dir))} />
                 )}
                 <Breadcrumbs path={dir} onNavigate={setDir} />
             </div>
