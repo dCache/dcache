@@ -54,9 +54,16 @@ import org.apache.http.HttpResponse;
 import org.apache.http.ProtocolException;
 import org.apache.http.client.RedirectStrategy;
 import org.apache.http.client.methods.HttpUriRequest;
+import org.apache.http.config.RegistryBuilder;
+import org.apache.http.conn.socket.ConnectionSocketFactory;
+import org.apache.http.conn.socket.PlainConnectionSocketFactory;
+import org.apache.http.conn.ssl.DefaultHostnameVerifier;
+import org.apache.http.conn.ssl.SSLConnectionSocketFactory;
+import org.apache.http.conn.util.PublicSuffixMatcherLoader;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.DefaultRedirectStrategy;
 import org.apache.http.impl.client.HttpClients;
+import org.apache.http.impl.conn.PoolingHttpClientConnectionManager;
 import org.apache.http.protocol.HttpContext;
 import org.apache.http.protocol.HttpRequestExecutor;
 import org.dcache.security.trust.AggregateX509TrustManager;
@@ -256,12 +263,33 @@ public class RemoteHttpClientFactory implements AutoCloseable {
         return HttpClients.custom()
               .setUserAgent(settings.getUserAgent())
               .evictIdleConnections(settings.getMaxIdle(), settings.getMaxIdleUnits())
-              .setMaxConnPerRoute(settings.getMaxConnectionsPerEndpoint())
-              .setMaxConnTotal(settings.getMaxConnections())
+              .setConnectionManager(createConnectionManager(context))
               .setRequestExecutor(new HttpRequestExecutor((int) EXPECT_100_TIMEOUT.toMillis()))
               .setRedirectStrategy(DROP_AUTHORIZATION_HEADER)
-              .setSSLContext(context)
               .build();
+    }
+
+    /**
+     * The connection manager that HttpClientBuilder would create from an SSLContext and the
+     * connection limits, except that its socket factories refuse to connect across IP families
+     * when a request is bound to a local address (see {@link SameFamilySocketFactory}).
+     */
+    private PoolingHttpClientConnectionManager createConnectionManager(SSLContext context) {
+        var sslSocketFactory = new SSLConnectionSocketFactory(context, null, null,
+              new DefaultHostnameVerifier(PublicSuffixMatcherLoader.getDefault()));
+        var manager = new PoolingHttpClientConnectionManager(
+              RegistryBuilder.<ConnectionSocketFactory>create()
+                    .register("http", SameFamilySocketFactory.plain(
+                          PlainConnectionSocketFactory.getSocketFactory()))
+                    .register("https", SameFamilySocketFactory.layered(sslSocketFactory))
+                    .build());
+        if (settings.getMaxConnections() > 0) {
+            manager.setMaxTotal(settings.getMaxConnections());
+        }
+        if (settings.getMaxConnectionsPerEndpoint() > 0) {
+            manager.setDefaultMaxPerRoute(settings.getMaxConnectionsPerEndpoint());
+        }
+        return manager;
     }
 
     private SSLContext buildSSLContext(@Nullable KeyManager keyManager)
