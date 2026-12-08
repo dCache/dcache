@@ -1,4 +1,5 @@
 import type {FileAttributes} from "../types/types.ts";
+import {Icon} from "./Icon.tsx";
 
 interface FileListItemProps {
     entry: FileAttributes;
@@ -15,16 +16,16 @@ export function FileListItem({ entry, onOpenDir }: FileListItemProps) {
                 className="file-list__item file-list__item--dir"
                 onClick={() => onOpenDir(name)}
             >
-                <span>📁</span>
-                <span>{name}</span>
+                <Icon name="folder" size={16} className="file-list__icon" />
+                <span className="file-list__name">{name}</span>
             </button>
         );
     }
 
     return (
         <div className="file-list__item">
-            <span>📄</span>
-            <span>{name}</span>
+            <Icon name="file" size={16} className="file-list__icon" />
+            <span className="file-list__name">{name}</span>
         </div>
     );
 }

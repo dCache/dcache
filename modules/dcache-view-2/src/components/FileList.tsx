@@ -3,8 +3,8 @@ import {useVirtualizer} from '@tanstack/react-virtual';
 import {useDirectoryListing} from "../hooks/useNamespace.ts";
 import {useAuthStore} from "../store/authStore.ts";
 import {FileListItem} from "./FileListItem.tsx";
-import {Button} from "./Button.tsx";
 import {Breadcrumbs} from "./Breadcrumbs.tsx";
+import {Button} from "./Button.tsx";
 import type {FileAttributes} from "../types/types.ts";
 
 const ROW_HEIGHT = 36;
@@ -51,11 +51,14 @@ export function FileList() {
     if (error) return <p className="form-error">Could not list {dir}: {error.message}</p>;
 
     return (
-        <div>
-            <Breadcrumbs path={dir} onNavigate={setDir} />
-            {dir !== "/" && (
-                <Button label="← Back" variant="ghost" onClick={() => setDir(parentPath(dir))} />
-            )}
+        <div className="file-list__container">
+            <div className="file-list__toolbar">
+                {dir !== "/" && (
+                    <Button label="Back" icon="arrowLeft" iconOnly title="Back to parent folder"
+                            onClick={() => setDir(parentPath(dir))} />
+                )}
+                <Breadcrumbs path={dir} onNavigate={setDir} />
+            </div>
             {entries.length === 0 ? (
                 <p>This directory is empty.</p>
             ) : (

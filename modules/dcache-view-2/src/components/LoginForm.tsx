@@ -2,7 +2,6 @@ import { useState, type SyntheticEvent } from 'react';
 import { useAuthStore } from '../store/authStore.ts';
 import { useOIDCProviders } from "../hooks/auth.ts";
 import { Button } from './Button.tsx';
-import logo from '../assets/dCacheLogo.png';
 import type {IdP} from "../types/types.ts";
 
 export function LoginForm() {
@@ -40,7 +39,6 @@ export function LoginForm() {
         <div className="login-page">
             <div className="card login-card">
                 <div className="login-card__header">
-                    <img src={logo} alt="dCache" />
                     <h1>Sign in</h1>
                     <p>Enter your credentials to continue</p>
                 </div>
