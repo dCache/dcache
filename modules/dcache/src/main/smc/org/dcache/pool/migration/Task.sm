@@ -225,6 +225,12 @@ Exit
                 {
                 }
         copy_nopools
+                [ !ctxt.getWaitForTargets() && ctxt.hasEstablishedReplicas() && ctxt.getMustMovePins() ]
+                MovingPin
+                {
+                        rememberInsufficientReplicas();
+                }
+        copy_nopools
                 [ !ctxt.getWaitForTargets() ]
                 InsufficientReplicas
                 {
@@ -326,6 +332,12 @@ Exit
                 {
                 }
         copy_success
+                [ !ctxt.isMetaOnly() && ctxt.hasEstablishedReplicas() && ctxt.getMustMovePins() ]
+                MovingPin
+                {
+                        rememberInsufficientReplicas();
+                }
+        copy_success
                 [ !ctxt.isMetaOnly() ]
                 InsufficientReplicas
                 {
@@ -334,6 +346,12 @@ Exit
                 Failed
                 {
                         failPermanently(FILE_NOT_IN_REPOSITORY, "File skipped because it does not have enough existing replicas");
+                }
+        copy_nopools
+                [ !ctxt.getWaitForTargets() && ctxt.hasEstablishedReplicas() && ctxt.getMustMovePins() ]
+                MovingPin
+                {
+                        rememberInsufficientReplicas();
                 }
         copy_nopools
                 [ !ctxt.getWaitForTargets() ]
@@ -414,7 +432,13 @@ Exit
                 {
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
-                [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) ]
+                [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) && ctxt.hasEstablishedReplicas() && ctxt.getMustMovePins() ]
+                MovingPin
+                {
+                        rememberInsufficientReplicas();
+                }
+        messageArrived(message: PoolMigrationCopyFinishedMessage)
+                [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) && ! (ctxt.hasEstablishedReplicas() && ctxt.getMustMovePins()) ]
                 InsufficientReplicas
                 {
                 }
@@ -501,7 +525,13 @@ Exit
                 {
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
-                [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) ]
+                [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) && ctxt.hasEstablishedReplicas() && ctxt.getMustMovePins() ]
+                MovingPin
+                {
+                        rememberInsufficientReplicas();
+                }
+        messageArrived(message: PoolMigrationCopyFinishedMessage)
+                [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) && ! (ctxt.hasEstablishedReplicas() && ctxt.getMustMovePins()) ]
                 InsufficientReplicas
                 {
                 }
@@ -601,7 +631,13 @@ Exit
                 {
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
-                [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) ]
+                [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) && ctxt.hasEstablishedReplicas() && ctxt.getMustMovePins() ]
+                MovingPin
+                {
+                        rememberInsufficientReplicas();
+                }
+        messageArrived(message: PoolMigrationCopyFinishedMessage)
+                [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) && ! (ctxt.hasEstablishedReplicas() && ctxt.getMustMovePins()) ]
                 InsufficientReplicas
                 {
                 }
@@ -677,7 +713,13 @@ Exit
                 {
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
-                [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) ]
+                [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) && ctxt.hasEstablishedReplicas() && ctxt.getMustMovePins() ]
+                MovingPin
+                {
+                        rememberInsufficientReplicas();
+                }
+        messageArrived(message: PoolMigrationCopyFinishedMessage)
+                [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) && ! (ctxt.hasEstablishedReplicas() && ctxt.getMustMovePins()) ]
                 InsufficientReplicas
                 {
                 }
