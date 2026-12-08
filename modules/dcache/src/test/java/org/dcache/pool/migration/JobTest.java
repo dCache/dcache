@@ -2,12 +2,14 @@ package org.dcache.pool.migration;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -25,9 +27,12 @@ import dmg.cells.nucleus.CellAddressCore;
 import dmg.cells.nucleus.CellEndpoint;
 import dmg.cells.nucleus.CellMessage;
 import dmg.cells.nucleus.CellPath;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -37,6 +42,7 @@ import org.dcache.pool.p2p.P2PClient;
 import org.dcache.pool.repository.CacheEntry;
 import org.dcache.pool.repository.ReplicaState;
 import org.dcache.pool.repository.Repository;
+import org.dcache.pool.repository.StickyRecord;
 import org.dcache.vehicles.FileAttributes;
 import org.junit.Test;
 
@@ -166,6 +172,239 @@ public class JobTest {
         assertTrue(pool.context.isActive(otherId));
     }
 
+    @Test
+    public void shouldPreserveSourceWhenLimitHasNoTargets() throws Exception {
+        for (CacheEntryMode.State mode : CacheEntryMode.State.values()) {
+            for (boolean locationsKnown : List.of(false, true)) {
+                Pool pool = new Pool("pool-a", "pool-b", mode, 1, false);
+                if (locationsKnown) {
+                    pool.attributes.setLocations(List.of("pool-a"));
+                }
+                when(pool.poolList.getPools()).thenReturn(ImmutableList.of());
+                pool.job.start();
+                runCallbacks();
+
+                pool.assertSourceUnchanged();
+                pool.assertSleeping();
+                assertTrue(pool.info().contains("No target replicas established"));
+            }
+        }
+    }
+
+    @Test
+    public void shouldPreserveSourceWhenAllTargetsAreFull() throws Exception {
+        for (CacheEntryMode.State mode : CacheEntryMode.State.values()) {
+            for (boolean locationsKnown : List.of(false, true)) {
+                Pool pool = new Pool("pool-a", "pool-b", mode, 1, false);
+                if (locationsKnown) {
+                    pool.attributes.setLocations(List.of("pool-a"));
+                } else {
+                    when(pool.pnfs.send(any(PnfsGetCacheLocationsMessage.class)))
+                          .thenAnswer(invocation -> {
+                              PnfsGetCacheLocationsMessage message = invocation.getArgument(0);
+                              message.setCacheLocations(List.of("pool-a"));
+                              return Futures.immediateFuture(message);
+                          });
+                }
+                pool.job.start();
+                runCallbacks();
+
+                pool.assertSourceUnchanged();
+                pool.assertSleeping();
+            }
+        }
+    }
+
+    @Test
+    public void shouldPreservePinnedSourceWhenLimitHasNoTargets() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, false);
+        when(pool.entry.getStickyRecords()).thenReturn(List.of(
+              new StickyRecord("PinManager-1", -1), new StickyRecord("owner", -1)));
+        when(pool.poolList.getPools()).thenReturn(ImmutableList.of());
+        pool.job.start();
+        runCallbacks();
+
+        pool.assertSourceUnchanged();
+        pool.assertSleeping();
+    }
+
+    @Test
+    public void shouldWaitWithoutRemovingSourceWhenNoTargetsExist() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, true);
+        when(pool.poolList.getPools()).thenReturn(ImmutableList.of());
+        pool.job.start();
+        runCallbacks();
+
+        pool.assertSourceUnchanged();
+        pool.assertSleeping();
+        verify(pool.pnfs, never()).send(any(PnfsGetCacheLocationsMessage.class));
+    }
+
+    @Test
+    public void shouldWaitWithoutRemovingSourceWhenAllTargetsAreFull() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, true);
+        pool.attributes.setLocations(List.of("pool-a"));
+        pool.job.start();
+        runCallbacks();
+
+        pool.assertSourceUnchanged();
+        pool.assertSleeping();
+    }
+
+    @Test
+    public void shouldRetryAfterTargetsBecomeAvailable() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, false);
+        pool.attributes.setLocations(List.of("pool-a"));
+        ImmutableList<PoolManagerPoolInformation> targets = pool.poolList.getPools();
+        when(pool.poolList.getPools()).thenReturn(ImmutableList.of());
+        pool.job.start();
+        runCallbacks();
+        pool.assertSourceUnchanged();
+        pool.assertSleeping();
+
+        when(pool.poolList.getPools()).thenReturn(targets);
+        pool.allowCopies();
+        pool.wake();
+        assertEquals(1, pool.requests.size());
+        pool.complete(false);
+
+        pool.assertSourceRemoved();
+        assertTrue(pool.info().contains("Attempts   : 2"));
+    }
+
+    @Test
+    public void shouldRemoveSourceAfterUpdatingExistingReplica() throws Exception {
+        for (boolean finishedFirst : List.of(false, true)) {
+            Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, false);
+            pool.start();
+            pool.complete(finishedFirst);
+
+            pool.assertSourceRemoved();
+            assertFalse(pool.info().contains("truncated"));
+        }
+    }
+
+    @Test
+    public void shouldAllowNonzeroPartialSuccessInLimitMode() throws Exception {
+        for (boolean finishedFirst : List.of(false, true)) {
+            Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 2, false);
+            pool.start();
+            pool.complete(finishedFirst);
+
+            pool.assertSourceRemoved();
+            assertTrue(pool.info().contains("File replicas truncated at 1"));
+        }
+    }
+
+    @Test
+    public void shouldAllowPartialSuccessWhenRemainingTargetsAreFull() throws Exception {
+        for (boolean finishedFirst : List.of(false, true)) {
+            Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 2, false);
+            PoolManagerPoolInformation other = mock(PoolManagerPoolInformation.class);
+            when(other.getName()).thenReturn("pool-c");
+            PoolManagerPoolInformation firstTarget = pool.poolList.getPools().get(0);
+            when(pool.poolList.getPools()).thenReturn(ImmutableList.of(firstTarget, other));
+            pool.start();
+            pool.complete(finishedFirst);
+
+            pool.assertSourceRemoved();
+            assertTrue(pool.info().contains("File replicas truncated at 1"));
+        }
+    }
+
+    @Test
+    public void shouldRetainSourceAfterPartialSuccessInWaitMode() throws Exception {
+        for (boolean finishedFirst : List.of(false, true)) {
+            Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 2, true);
+            pool.start();
+            pool.complete(finishedFirst);
+
+            pool.assertSourceUnchanged();
+            pool.assertSleeping();
+        }
+    }
+
+    @Test
+    public void shouldNotCountFailedCopyFinishedMessages() throws Exception {
+        for (int rc : List.of(CacheException.LOCKED, CacheException.FILE_NOT_FOUND,
+              CacheException.FILE_CORRUPTED)) {
+            for (boolean finishedFirst : List.of(false, true)) {
+                Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 2, false);
+                pool.start();
+                PoolMigrationCopyReplicaMessage request = pool.requests.remove();
+                SettableFuture<PoolMigrationCopyReplicaMessage> reply = pool.replies.remove();
+                PoolMigrationCopyFinishedMessage finished = new PoolMigrationCopyFinishedMessage(
+                      request.getUUID(), request.getPool(), PNFS_ID);
+                finished.setFailed(rc, "test copy failure");
+                if (!finishedFirst) {
+                    reply.set(request);
+                    runCallbacks();
+                }
+                pool.job.messageArrived(finished);
+                if (finishedFirst) {
+                    reply.set(request);
+                }
+                runCallbacks();
+
+                pool.assertSourceUnchanged();
+                assertFalse(pool.info().contains("truncated"));
+            }
+        }
+    }
+
+    @Test
+    public void shouldIgnoreDuplicateAndStaleCopyFinishedMessages() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 2, false);
+        PoolManagerPoolInformation other = mock(PoolManagerPoolInformation.class);
+        when(other.getName()).thenReturn("pool-c");
+        PoolManagerPoolInformation firstTarget = pool.poolList.getPools().get(0);
+        when(pool.poolList.getPools()).thenReturn(ImmutableList.of(firstTarget, other));
+        pool.allowCopies();
+        pool.start();
+        PoolMigrationCopyReplicaMessage first = pool.requests.remove();
+        SettableFuture<PoolMigrationCopyReplicaMessage> reply = pool.replies.remove();
+        PoolMigrationCopyFinishedMessage finished = new PoolMigrationCopyFinishedMessage(
+              first.getUUID(), first.getPool(), PNFS_ID);
+        pool.job.messageArrived(finished);
+        pool.job.messageArrived(finished);
+        runCallbacks();
+        pool.assertSourceUnchanged();
+        assertTrue(pool.requests.isEmpty());
+
+        reply.set(first);
+        runCallbacks();
+        assertEquals(1, pool.requests.size());
+        assertNotEquals(first.getUUID(), pool.requests.getFirst().getUUID());
+        pool.job.messageArrived(finished);
+        finished.setFailed(CacheException.FILE_NOT_FOUND, "late failure");
+        pool.job.messageArrived(finished);
+        pool.job.messageArrived(new PoolMigrationCopyFinishedMessage(
+              UUID.randomUUID(), "pool-a", PNFS_ID));
+        runCallbacks();
+        pool.assertSourceUnchanged();
+        assertEquals(Job.State.RUNNING, pool.job.getState());
+
+        PoolMigrationCopyFinishedMessage second = pool.complete(false);
+        pool.job.messageArrived(second);
+        runCallbacks();
+        pool.assertSourceRemoved();
+    }
+
+    @Test
+    public void shouldNotRemoveSourceWhenCancellationRacesWithZeroTargetCompletion()
+          throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, false);
+        when(pool.poolList.getPools()).thenReturn(ImmutableList.of());
+        pool.job.start(List.of(pool.entry));
+        pool.job.cancel(false, "test cancellation");
+        runCallbacks();
+
+        pool.assertSourceUnchanged();
+        assertEquals(Job.State.CANCELLED, pool.job.getState());
+        assertFalse(pool.context.isActive(PNFS_ID));
+        assertTrue(pool.retries.isEmpty());
+    }
+
     private void runCallbacks() {
         int count = 0;
         while (!callbacks.isEmpty()) {
@@ -186,14 +425,22 @@ public class JobTest {
         private final CellStub pnfs = mock(CellStub.class);
         private final P2PClient p2p = mock(P2PClient.class);
         private final Repository repository = mock(Repository.class);
+        private final RefreshablePoolList poolList = mock(RefreshablePoolList.class);
+        private final PoolSelectionStrategy selectionStrategy = mock(PoolSelectionStrategy.class);
         private final Deque<PoolMigrationCopyReplicaMessage> requests = new ArrayDeque<>();
         private final Deque<SettableFuture<PoolMigrationCopyReplicaMessage>> replies = new ArrayDeque<>();
         private final Deque<Runnable> retries = new ArrayDeque<>();
         private final CacheEntry entry = mock(CacheEntry.class);
+        private final FileAttributes attributes = new FileAttributes();
         private final Job job;
         private long retryDelayMillis;
 
         private Pool(String name, String target) throws Exception {
+            this(name, target, CacheEntryMode.State.SAME, 1, false);
+        }
+
+        private Pool(String name, String target, CacheEntryMode.State sourceState,
+              int replicas, boolean waitForTargets) throws Exception {
             doAnswer(invocation -> {
                 callbacks.add(invocation.getArgument(0));
                 return null;
@@ -217,10 +464,13 @@ public class JobTest {
                       return mock(ScheduledFuture.class);
                   });
 
-            FileAttributes attributes = new FileAttributes();
             attributes.setPnfsId(PNFS_ID);
             when(entry.getPnfsId()).thenReturn(PNFS_ID);
             when(entry.getState()).thenReturn(ReplicaState.CACHED);
+            if (sourceState != CacheEntryMode.State.SAME) {
+                when(entry.getState()).thenReturn(ReplicaState.PRECIOUS);
+            }
+            when(entry.getReplicaSize()).thenReturn(100L);
             when(entry.getFileAttributes()).thenReturn(attributes);
             when(entry.getStickyRecords()).thenReturn(List.of());
             when(repository.iterator()).thenReturn(List.of(PNFS_ID).iterator());
@@ -233,7 +483,7 @@ public class JobTest {
             });
             CellStub poolStub = mock(CellStub.class);
             when(poolStub.getTimeoutInMillis()).thenReturn(60_000L);
-            when(poolStub.send(eq(new CellPath(target)), any(PoolMigrationCopyReplicaMessage.class)))
+            when(poolStub.send(any(CellPath.class), any(PoolMigrationCopyReplicaMessage.class)))
                   .thenAnswer(invocation -> {
                       requests.add(invocation.getArgument(1));
                       SettableFuture<PoolMigrationCopyReplicaMessage> reply = SettableFuture.create();
@@ -250,18 +500,18 @@ public class JobTest {
             context.setPinManagerStub(pinManager);
 
             RefreshablePoolList sourceList = mock(RefreshablePoolList.class);
-            RefreshablePoolList poolList = mock(RefreshablePoolList.class);
             when(sourceList.isValid()).thenReturn(true);
             when(poolList.isValid()).thenReturn(true);
             PoolManagerPoolInformation targetInfo = mock(PoolManagerPoolInformation.class);
             when(targetInfo.getName()).thenReturn(target);
             when(poolList.getPools()).thenReturn(ImmutableList.of(targetInfo));
             when(poolList.getOfflinePools()).thenReturn(ImmutableList.of());
-            CacheEntryMode sourceMode = new CacheEntryMode(CacheEntryMode.State.SAME, List.of());
+            CacheEntryMode sourceMode = new CacheEntryMode(sourceState, List.of());
             CacheEntryMode targetMode = new CacheEntryMode(CacheEntryMode.State.CACHED, List.of());
             job = new Job(context, new JobDefinition(e -> true, sourceMode, targetMode,
-                  mock(PoolSelectionStrategy.class), null, sourceList, poolList, 60_000,
-                  false, false, false, 1, false, false, true, null, null, false, false));
+                  selectionStrategy, null, sourceList, poolList, 60_000,
+                  false, false, false, replicas, false, false, true, null, null, false,
+                  waitForTargets));
 
             server.setMigrationModule(new MigrationModule(context));
             server.setPoolMode(new PoolV2Mode());
@@ -308,6 +558,50 @@ public class JobTest {
             requests.remove();
             replies.remove().setException(failure);
             runCallbacks();
+        }
+
+        private void allowCopies() {
+            when(selectionStrategy.select(any())).thenAnswer(invocation -> {
+                List<PoolManagerPoolInformation> pools = invocation.getArgument(0);
+                return pools.isEmpty() ? null : pools.getFirst();
+            });
+        }
+
+        private PoolMigrationCopyFinishedMessage complete(boolean finishedFirst) {
+            PoolMigrationCopyReplicaMessage request = requests.remove();
+            SettableFuture<PoolMigrationCopyReplicaMessage> reply = replies.remove();
+            PoolMigrationCopyFinishedMessage finished = new PoolMigrationCopyFinishedMessage(
+                  request.getUUID(), request.getPool(), request.getPnfsId());
+            if (!finishedFirst) {
+                reply.set(request);
+                runCallbacks();
+            }
+            job.messageArrived(finished);
+            if (finishedFirst) {
+                reply.set(request);
+            }
+            runCallbacks();
+            return finished;
+        }
+
+        private String info() {
+            StringWriter output = new StringWriter();
+            job.getInfo(new PrintWriter(output));
+            return output.toString();
+        }
+
+        private void assertSourceUnchanged() throws Exception {
+            verify(repository, never()).setState(any(), any(), any());
+            verify(repository, never()).setSticky(any(), any(), anyLong(), anyBoolean());
+            assertTrue(info().contains("Completed  : 0 files; 0 bytes"));
+        }
+
+        private void assertSourceRemoved() throws Exception {
+            verify(repository).setState(PNFS_ID, ReplicaState.REMOVED,
+                  "migration job deleting source");
+            assertEquals(Job.State.FINISHED, job.getState());
+            assertFalse(context.isActive(PNFS_ID));
+            assertTrue(info().contains("Completed  : 1 files; 100 bytes"));
         }
 
         private void assertSleeping() {
