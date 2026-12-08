@@ -78,6 +78,13 @@ public class Task {
     private Deque<String> _locations = new ArrayDeque<>(0);
     private final Set<String> _replicas = new HashSet<>();
     private CellPath _target;
+
+    @GuardedBy("this")
+    private String _pinTarget;
+
+    @GuardedBy("this")
+    private String _completionNote;
+
     private Optional<String> _cancelReason = Optional.empty();
 
     public Task(TaskParameters parameters,
@@ -220,7 +227,8 @@ public class Task {
         if (message.getUUID().equals(_uuid) && _target != null && !_copyFinished) {
             _copyFinished = true;
             if (message.getReturnCode() == 0) {
-                _replicas.add(_target.getDestinationAddress().getCellName());
+                _pinTarget = _target.getDestinationAddress().getCellName();
+                _replicas.add(_pinTarget);
             }
             _fsm.messageArrived(message);
         }
@@ -272,6 +280,10 @@ public class Task {
         LOGGER.debug("Task.needsMoreReplicas() called for pnfsId {} (taskId={})", getPnfsId(),
               getId());
         return _replicas.size() < _parameters.replicas;
+    }
+
+    synchronized boolean hasEstablishedReplicas() {
+        return !_replicas.isEmpty();
     }
 
     synchronized boolean moreReplicasPossible() {
@@ -363,10 +375,11 @@ public class Task {
      */
     synchronized void movePin() {
         LOGGER.debug("Task.movePin() called for pnfsId {} (taskId={})", getPnfsId(), getId());
+        checkState(_pinTarget != null && _replicas.contains(_pinTarget),
+              "Pin movement requires an established destination");
         Callback<PinManagerMovePinMessage> callback = new Callback<>("move_");
-        String target = _target.getDestinationAddress().getCellName();
         PinManagerMovePinMessage message =
-              new PinManagerMovePinMessage(getPnfsId(), _pinsToMove, _source, target);
+              new PinManagerMovePinMessage(getPnfsId(), _pinsToMove, _source, _pinTarget);
         CellStub.addCallback(_parameters.pinManager.send(message), callback, _parameters.executor);
     }
 
@@ -403,11 +416,18 @@ public class Task {
     /**
      * FSM Action
      */
-    void notifyCompleted() {
+    synchronized void notifyCompleted() {
         LOGGER.debug("Task.notifyCompleted() called for pnfsId {} (taskId={})", getPnfsId(),
               getId());
+        String note = _completionNote;
         _parameters.executor.execute(
-              new FireAndForgetTask(() -> _callbackHandler.taskCompleted(Task.this)));
+              new FireAndForgetTask(() -> {
+                  if (note == null) {
+                      _callbackHandler.taskCompleted(Task.this);
+                  } else {
+                      _callbackHandler.taskCompletedWithNote(Task.this, note);
+                  }
+              }));
     }
 
     /**
@@ -425,11 +445,17 @@ public class Task {
                         _parameters.replicas))));
             return;
         }
-        _parameters.executor.execute(
-              new FireAndForgetTask(() -> _callbackHandler.taskCompletedWithNote(Task.this,
-                    String.format(
-                          "File replicas truncated at %s due to pool availability (%s requested)",
-                          _replicas.size(), _parameters.replicas))));
+        rememberInsufficientReplicas();
+        notifyCompleted();
+    }
+
+    /**
+     * FSM Action
+     */
+    synchronized void rememberInsufficientReplicas() {
+        _completionNote = String.format(
+              "File replicas truncated at %s due to pool availability (%s requested)",
+              _replicas.size(), _parameters.replicas);
     }
 
     /**
