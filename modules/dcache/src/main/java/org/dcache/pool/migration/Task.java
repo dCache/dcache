@@ -1,7 +1,6 @@
 package org.dcache.pool.migration;
 
 import static com.google.common.base.Preconditions.checkState;
-import static diskCacheV111.util.CacheException.NO_POOL_ONLINE;
 import static java.util.stream.Collectors.toCollection;
 import static java.util.stream.Collectors.toList;
 
@@ -419,8 +418,11 @@ public class Task {
               "Task.notifyCompletedWithInsufficientReplicas() called for pnfsId {} (taskId={})",
               getPnfsId(), getId());
         if (_replicas.isEmpty()) {
-            // Completion authorizes source deletion or demotion, even for limit-mode jobs.
-            fail(NO_POOL_ONLINE, "No target replicas established; source replica retained");
+            // A zero-copy limit result must not authorize source changes or migration accounting.
+            _parameters.executor.execute(new FireAndForgetTask(
+                  () -> _callbackHandler.taskSkipped(Task.this, String.format(
+                        "No target replicas established (%s requested); source unchanged",
+                        _parameters.replicas))));
             return;
         }
         _parameters.executor.execute(
