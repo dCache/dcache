@@ -1594,9 +1594,9 @@ public abstract class AbstractFtpDoorV1
 
         _clientConnectionHandler = new PassiveConnectionHandler(_localSocketAddress.getAddress(),
               _settings.getPortRange());
-        _clientConnectionHandler.setAddressSupplier(() -> {
+        _clientConnectionHandler.setInetAddressSupplier(() -> {
             try {
-                return getLocalAddressInterfaces();
+                return getLocalAddresses();
             } catch (SocketException e) {
                 LOGGER.warn("Problem listing local interfaces: {}", e.toString());
                 return Collections.emptyList();
@@ -2462,6 +2462,13 @@ public abstract class AbstractFtpDoorV1
           throws SocketException {
         return NetworkInterface.getByInetAddress(_localSocketAddress.getAddress())
               .getInterfaceAddresses();
+    }
+
+    protected Collection<InetAddress> getLocalAddresses()
+          throws SocketException {
+        return getLocalAddressInterfaces().stream()
+              .map(InterfaceAddress::getAddress)
+              .toList();
     }
 
     @Help("PORT <SP> <target> - The address and port to which the server should connect.")

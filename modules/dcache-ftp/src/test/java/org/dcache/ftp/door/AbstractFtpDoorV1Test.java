@@ -22,7 +22,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.google.common.collect.Lists;
 import diskCacheV111.util.CacheException;
 import diskCacheV111.util.FileExistsCacheException;
 import diskCacheV111.util.FileNotFoundCacheException;
@@ -34,16 +33,18 @@ import diskCacheV111.util.PnfsHandler;
 import diskCacheV111.util.PnfsId;
 import diskCacheV111.util.TimeoutCacheException;
 import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.InterfaceAddress;
 import java.net.StandardProtocolFamily;
 import java.net.UnknownHostException;
 import java.util.EnumSet;
 import java.util.List;
 import javax.security.auth.Subject;
 import org.dcache.auth.attributes.Restrictions;
+import org.dcache.ftp.proxy.PassiveConnectionHandler;
 import org.dcache.namespace.FileType;
 import org.dcache.util.OptionParser;
+import org.dcache.util.PortRange;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -93,12 +94,6 @@ public class AbstractFtpDoorV1Test {
     @After
     public void tearDown() {
         door = null;
-    }
-
-    private InterfaceAddress mockInterfaceAddress(String address) {
-        InterfaceAddress mock = mock(InterfaceAddress.class);
-        Mockito.when(mock.getAddress()).thenReturn(forString(address));
-        return mock;
     }
 
     public static class ExpectedFtpCommandException implements TestRule {
@@ -437,27 +432,55 @@ public class AbstractFtpDoorV1Test {
     }
 
     @Test
+    public void localAddressesShouldUseLegacyInterfaceHook() throws Exception {
+        doCallRealMethod().when(door).getLocalAddresses();
+        when(door.getLocalAddressInterfaces()).thenReturn(List.of());
+
+        assertEquals(List.of(), door.getLocalAddresses());
+        verify(door).getLocalAddressInterfaces();
+    }
+
+    @Test
+    public void clearingLegacyAddressSupplierShouldRejectProtocolSelection() throws Exception {
+        try (PassiveConnectionHandler handler = new PassiveConnectionHandler(
+              forString("127.0.0.1"), PortRange.ANY)) {
+            handler.setAddressSupplier(List::of);
+            handler.setAddressSupplier(null);
+
+            try {
+                handler.setPreferredProtocol(AbstractFtpDoorV1.Protocol.IPV4);
+                fail("Clearing the address supplier should prevent protocol selection");
+            } catch (IllegalStateException e) {
+                assertEquals("No address supplier provided", e.getMessage());
+            }
+        }
+    }
+
+    @Test
     public void EPSVshouldRebindIpWhenRequestedIPv4Protocol()
           throws Exception {
         doCallRealMethod().when(door).ftp_epsv(anyString());
         doCallRealMethod().when(door).setPassive();
         doCallRealMethod().when(door).buildClientConnectionHandler();
-        List<InterfaceAddress> addresses = Lists.newArrayList(
-              mockInterfaceAddress("::1"), mockInterfaceAddress("127.0.0.1"));
-        when(door.getLocalAddressInterfaces()).thenReturn(addresses);
+        List<InetAddress> addresses = List.of(forString("::1"), forString("127.0.0.1"));
+        when(door.getLocalAddresses()).thenReturn(addresses);
         door._localSocketAddress = door._proxySocketAddress = new InetSocketAddress(
               forString("::1"), 21);
         door._remoteSocketAddress = new InetSocketAddress(forString("::1"), 0);
         door.buildClientConnectionHandler();
 
-        door.ftp_epsv("1");
-        door.ftp_epsv("");
+        try {
+            door.ftp_epsv("1");
+            door.ftp_epsv("");
 
-        // FIXME: this test has too much knowledge of the class internals
-        assertThat(door._clientConnectionHandler.getPreferredProtocolFamily(),
-              is(equalTo(StandardProtocolFamily.INET)));
-        assertThat(door._clientConnectionHandler.getLocalAddress().getAddress(),
-              is(instanceOf(Inet4Address.class)));
+            // FIXME: this test has too much knowledge of the class internals
+            assertThat(door._clientConnectionHandler.getPreferredProtocolFamily(),
+                  is(equalTo(StandardProtocolFamily.INET)));
+            assertThat(door._clientConnectionHandler.getLocalAddress().getAddress(),
+                  is(instanceOf(Inet4Address.class)));
+        } finally {
+            door._clientConnectionHandler.close();
+        }
     }
 
     @Test
