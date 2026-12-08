@@ -277,8 +277,8 @@ public class Task {
     synchronized boolean moreReplicasPossible() {
         LOGGER.debug("Task.moreReplicasPossible() called for pnfsId {} (taskId={})", getPnfsId(),
               getId());
-        return _parameters.waitForTargets || (_replicas.size() < _parameters.poolList.getPools()
-              .size());
+        return _parameters.waitForTargets || _parameters.poolList.getPools().stream()
+              .anyMatch(pool -> !_replicas.contains(pool.getName()));
     }
 
     /**

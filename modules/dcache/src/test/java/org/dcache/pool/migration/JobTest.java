@@ -338,6 +338,26 @@ public class JobTest {
     }
 
     @Test
+    public void shouldTryNewlyAvailableTargetAfterPoolListReplacement() throws Exception {
+        for (boolean finishedFirst : List.of(false, true)) {
+            Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 2, false);
+            pool.allowCopies();
+            pool.start();
+            PoolManagerPoolInformation replacement = mock(PoolManagerPoolInformation.class);
+            when(replacement.getName()).thenReturn("pool-c");
+            when(pool.poolList.getPools()).thenReturn(ImmutableList.of(replacement));
+            pool.complete(finishedFirst);
+
+            assertEquals("An untried eligible pool still exists", 1, pool.requests.size());
+            pool.assertSourceUnchanged();
+            assertTrue(pool.context.isActive(PNFS_ID));
+            pool.complete(false);
+            pool.assertSourceRemoved();
+            assertFalse(pool.info().contains("truncated"));
+        }
+    }
+
+    @Test
     public void shouldRemoveSourceAfterUpdatingExistingReplica() throws Exception {
         for (boolean finishedFirst : List.of(false, true)) {
             Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, false);
