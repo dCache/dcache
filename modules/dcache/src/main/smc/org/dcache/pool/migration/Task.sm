@@ -173,7 +173,7 @@ Exit
                 {
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
-                [ message.getReturnCode() == FILE_NOT_FOUND ]
+                [ message.getReturnCode() == FILE_NOT_FOUND || message.getReturnCode() == FILE_CORRUPTED ]
                 Failed
                 {
                         failPermanently(message.getReturnCode(),
@@ -478,7 +478,7 @@ Exit
                         // Pool does not respond.
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
-                [ message.getReturnCode() == FILE_NOT_FOUND ]
+                [ message.getReturnCode() == FILE_NOT_FOUND || message.getReturnCode() == FILE_CORRUPTED ]
                 Failed
                 {
                         failPermanently(message.getReturnCode(),
@@ -578,7 +578,7 @@ Exit
                                            ctxt.getTarget()));
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
-                [ message.getReturnCode() == FILE_NOT_FOUND ]
+                [ message.getReturnCode() == FILE_NOT_FOUND || message.getReturnCode() == FILE_CORRUPTED ]
                 Failed
                 {
                         failPermanently(message.getReturnCode(),
@@ -654,7 +654,7 @@ Exit
                                            ctxt.getTarget()));
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
-                [ message.getReturnCode() == FILE_NOT_FOUND ]
+                [ message.getReturnCode() == FILE_NOT_FOUND || message.getReturnCode() == FILE_CORRUPTED ]
                 Failed
                 {
                         failPermanently(message.getReturnCode(),
