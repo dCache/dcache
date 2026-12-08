@@ -702,6 +702,10 @@ Exit
                 {
                         notifyCompleted();
                 }
+        cancel
+                Cancelling
+                {
+                }
 }
 
 MovingPin
@@ -773,6 +777,11 @@ Exit
                 {
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
+                [ ctxt.needsMoreReplicas() ]
+                Cancelled
+                {
+                }
+        messageArrived(message: PoolMigrationCopyFinishedMessage)
                 [ message.getReturnCode() == 0 && ctxt.getMustMovePins() ]
                 Failed
                 {
@@ -807,8 +816,8 @@ Exit
                 }
 }
 
-// Successfully cancelled task. We got confirmation that the
-// transfer did not go through
+// Cancellation finished without authorizing migration completion.
+// A successfully copied partial destination may still exist.
 Cancelled
 Entry
 {
