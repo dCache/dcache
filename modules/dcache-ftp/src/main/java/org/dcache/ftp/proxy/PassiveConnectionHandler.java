@@ -164,7 +164,7 @@ public class PassiveConnectionHandler implements Closeable {
     private ServerSocketChannel _channel;
 
     @GuardedBy("this")
-    private Supplier<Collection<InterfaceAddress>> _addressSupplier;
+    private Supplier<Collection<InetAddress>> _addressSupplier;
 
     @GuardedBy("this")
     private Protocol _preferredProtocol;
@@ -192,15 +192,24 @@ public class PassiveConnectionHandler implements Closeable {
 
     public synchronized void setAddressSupplier(
           Supplier<Collection<InterfaceAddress>> addressSupplier) {
+        setInetAddressSupplier(addressSupplier == null ? null
+              : () -> addressSupplier.get().stream()
+              .map(InterfaceAddress::getAddress)
+              .toList());
+    }
+
+    public synchronized void setInetAddressSupplier(
+          Supplier<Collection<InetAddress>> addressSupplier) {
         checkState(_state == State.NO_SERVER_SOCKET,
               "Cannot specify address supplier after socket opened.");
         _addressSupplier = addressSupplier;
     }
 
     /**
-     * Specify the desired IP protocol.  Requires prior call to {@code #setAddressSupplier}.  If
-     * this is called after {@code #open()} then any existing TCP connections are closed, as is the
-     * ServerSocket and a subsequent call to {@code #open()} is required.
+     * Specify the desired IP protocol.  Requires prior call to {@code #setAddressSupplier} or
+     * {@code #setInetAddressSupplier}.  If this is called after {@code #open()} then any existing
+     * TCP connections are closed, as is the ServerSocket and a subsequent call to {@code #open()}
+     * is required.
      */
     public synchronized void setPreferredProtocol(Protocol preferred) {
         checkState(_addressSupplier != null, "No address supplier provided");
@@ -242,7 +251,6 @@ public class PassiveConnectionHandler implements Closeable {
 
                 // REVISIT should be refactored to use NetworkUtils
                 address = _addressSupplier.get().stream()
-                      .map(InterfaceAddress::getAddress)
                       .filter(
                             a -> NetworkUtils.InetAddressScope.of(a).compareTo(intendedScope) >= 0)
                       .filter(a -> NetworkUtils.getProtocolFamily(a)
