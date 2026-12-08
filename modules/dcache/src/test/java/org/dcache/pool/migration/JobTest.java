@@ -338,6 +338,79 @@ public class JobTest {
     }
 
     @Test
+    public void shouldTreatCorruptionAsPermanentWhilePinging() throws Exception {
+        assertPermanentCorruption("pinging");
+    }
+
+    @Test
+    public void shouldTreatCorruptionAsPermanentAfterNoResponse() throws Exception {
+        assertPermanentCorruption("no-response");
+    }
+
+    @Test
+    public void shouldTreatCorruptionAsPermanentWhileWaitingForFinished() throws Exception {
+        assertPermanentCorruption("waiting-for-finished");
+    }
+
+    @Test
+    public void shouldTreatCorruptionAsPermanentBeforeExistingCopyAcknowledgment() throws Exception {
+        assertPermanentCorruption("updating-existing");
+    }
+
+    @Test
+    public void shouldTreatCorruptionAsPermanentBeforeNewCopyAcknowledgment() throws Exception {
+        assertPermanentCorruption("initiating");
+    }
+
+    @Test
+    public void shouldTreatCorruptionAsPermanentWhileCopying() throws Exception {
+        assertPermanentCorruption("copying");
+    }
+
+    private void assertPermanentCorruption(String state) throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, false);
+        if (state.equals("initiating")) {
+            pool.attributes.setLocations(List.of("pool-a"));
+            pool.allowCopies();
+        }
+        pool.start();
+        PoolMigrationCopyReplicaMessage request = pool.requests.remove();
+        SettableFuture<PoolMigrationCopyReplicaMessage> acknowledgment = pool.replies.remove();
+        if (!state.equals("updating-existing") && !state.equals("initiating")) {
+            acknowledgment.set(request);
+            runCallbacks();
+        }
+        if (List.of("pinging", "no-response", "waiting-for-finished").contains(state)) {
+            pool.taskTimers.removeLast().run();
+            runCallbacks();
+            if (state.equals("no-response")) {
+                pool.pingReplies.remove().setException(new TimeoutCacheException("ping timeout"));
+            } else if (state.equals("waiting-for-finished")) {
+                pool.pingReplies.remove().setException(
+                      new CacheException(CacheException.INVALID_ARGS, "request gone"));
+            }
+            runCallbacks();
+        }
+        PoolMigrationCopyFinishedMessage finished = new PoolMigrationCopyFinishedMessage(
+              request.getUUID(), request.getPool(), PNFS_ID);
+        finished.setFailed(CacheException.FILE_CORRUPTED, "checksum mismatch");
+        pool.job.messageArrived(finished);
+        runCallbacks();
+
+        pool.assertSourceUnchanged();
+        assertTrue("FILE_CORRUPTED must be permanent in " + state, pool.retries.isEmpty());
+        assertEquals(Job.State.FINISHED, pool.job.getState());
+        assertFalse(pool.context.isActive(PNFS_ID));
+        assertTrue(pool.info().contains("Completed  : 0 files; 0 bytes"));
+        if (!acknowledgment.isDone()) {
+            acknowledgment.set(request);
+            runCallbacks();
+            assertEquals(Job.State.FINISHED, pool.job.getState());
+            assertTrue(pool.requests.isEmpty());
+        }
+    }
+
+    @Test
     public void shouldRemoveSourceAfterUpdatingExistingReplica() throws Exception {
         for (boolean finishedFirst : List.of(false, true)) {
             Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, false);
