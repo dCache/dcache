@@ -338,6 +338,85 @@ public class JobTest {
     }
 
     @Test
+    public void shouldPreserveSourceWhenCancellationRacesWithPartialSuccess() throws Exception {
+        for (boolean wait : List.of(false, true)) {
+            for (boolean existing : List.of(false, true)) {
+                Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 2, wait);
+                if (!existing) {
+                    pool.attributes.setLocations(List.of("pool-a"));
+                    pool.allowCopies();
+                }
+                pool.start();
+                PoolMigrationCopyReplicaMessage request = pool.requests.remove();
+                pool.replies.remove().set(request);
+                runCallbacks();
+                pool.job.cancel(true, "stop before replication requirement is satisfied");
+                runCallbacks();
+                pool.job.messageArrived(new PoolMigrationCopyFinishedMessage(
+                      request.getUUID(), request.getPool(), PNFS_ID));
+                runCallbacks();
+
+                pool.assertSourceUnchanged();
+                assertEquals(Job.State.CANCELLED, pool.job.getState());
+                assertFalse(pool.context.isActive(PNFS_ID));
+                assertTrue(pool.requests.isEmpty());
+                assertTrue(pool.retries.isEmpty());
+                assertTrue(pool.info().contains("Completed  : 0 files; 0 bytes"));
+            }
+        }
+    }
+
+    @Test
+    public void shouldNotStartAnotherCopyAfterCancellationWhileWaitingForFinished() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 2, true);
+        PoolManagerPoolInformation other = mock(PoolManagerPoolInformation.class);
+        when(other.getName()).thenReturn("pool-c");
+        PoolManagerPoolInformation first = pool.poolList.getPools().getFirst();
+        when(pool.poolList.getPools()).thenReturn(ImmutableList.of(first, other));
+        pool.allowCopies();
+        pool.start();
+        PoolMigrationCopyReplicaMessage request = pool.requests.remove();
+        pool.replies.remove().set(request);
+        runCallbacks();
+        pool.taskTimers.removeLast().run();
+        runCallbacks();
+        pool.pingReplies.remove().setException(
+              new CacheException(CacheException.INVALID_ARGS, "request gone"));
+        runCallbacks();
+
+        pool.job.cancel(true, "do not initiate any further copies");
+        runCallbacks();
+        pool.job.messageArrived(new PoolMigrationCopyFinishedMessage(
+              request.getUUID(), request.getPool(), PNFS_ID));
+        runCallbacks();
+
+        assertTrue("Cancellation must prevent another destination attempt", pool.requests.isEmpty());
+        pool.assertSourceUnchanged();
+        assertEquals(Job.State.CANCELLED, pool.job.getState());
+        assertFalse(pool.context.isActive(PNFS_ID));
+        assertTrue(pool.info().contains("Completed  : 0 files; 0 bytes"));
+    }
+
+    @Test
+    public void shouldCompleteSuccessfulCancelledCopyWhenReplicaRequirementIsMet() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, true);
+        pool.start();
+        PoolMigrationCopyReplicaMessage request = pool.requests.remove();
+        pool.replies.remove().set(request);
+        runCallbacks();
+        pool.job.cancel(true, "cancel raced a completed copy");
+        runCallbacks();
+        pool.job.messageArrived(new PoolMigrationCopyFinishedMessage(
+              request.getUUID(), request.getPool(), PNFS_ID));
+        runCallbacks();
+
+        verify(pool.repository).setState(eq(PNFS_ID), eq(ReplicaState.REMOVED), any(String.class));
+        assertEquals(Job.State.CANCELLED, pool.job.getState());
+        assertFalse(pool.context.isActive(PNFS_ID));
+        assertTrue(pool.info().contains("Completed  : 1 files; 100 bytes"));
+    }
+
+    @Test
     public void shouldRemoveSourceAfterUpdatingExistingReplica() throws Exception {
         for (boolean finishedFirst : List.of(false, true)) {
             Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, false);
@@ -599,6 +678,8 @@ public class JobTest {
                       pingReplies.add(reply);
                       return reply;
                   });
+            when(poolStub.send(any(CellPath.class), any(PoolMigrationCancelMessage.class)))
+                  .thenAnswer(invocation -> Futures.immediateFuture(invocation.getArgument(1)));
             CellStub pinManager = mock(CellStub.class);
             when(pinManager.getDestinationPath()).thenReturn(new CellPath("PinManager"));
             context.setCellAddress(new CellAddressCore(name));
