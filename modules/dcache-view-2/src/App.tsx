@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { useAuthStore } from './store/authStore.ts'
 import { LoginForm } from './components/LoginForm.tsx'
-import { Button } from './components/Button.tsx'
+import { TopBar } from './components/TopBar.tsx'
 import { FileList } from './components/FileList.tsx'
 import { takeReturnPath } from "./store/authStore.ts";
 import {useNavigate} from "react-router";
@@ -27,9 +27,15 @@ function App() {
     }, [user, navigate]);
 
     if (authError) return <p>Auth check failed: {authError.message}</p>;
-    if (user === null) return <LoginForm/>;
+    if (user === null) return (
+        <>
+            <TopBar />
+            <LoginForm />
+        </>
+    );
     if (user.status === 'ANONYMOUS') return (
         <>
+            <TopBar />
             <p>ANONYMOUS USER</p>
             <LoginForm />
             {/*placeholder.
@@ -38,8 +44,7 @@ function App() {
     );
     return (
         <>
-            <p>Logged in as {user.username}</p>
-            <Button label="Logout" onClick={logout} variant={"ghost"} />
+            <TopBar account={{ username: user.username, onLogout: logout }} />
             <FileList />
         </>
     );
