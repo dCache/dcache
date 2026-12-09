@@ -117,6 +117,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import javax.security.auth.Subject;
 import javax.xml.stream.XMLOutputFactory;
@@ -147,6 +148,7 @@ import org.dcache.util.Checksum;
 import org.dcache.util.ChecksumType;
 import org.dcache.util.Checksums;
 import org.dcache.util.Exceptions;
+import org.dcache.util.HttpExtHeader;
 import org.dcache.util.NetworkUtils;
 import org.dcache.util.PingMoversTask;
 import org.dcache.util.RedirectedTransfer;
@@ -1811,14 +1813,15 @@ public class DcacheResourceFactory
     }
 
     private static boolean isDigestRequested() {
-        HttpServletRequest request = ServletRequest.getRequest();
         switch (HttpManager.request().getMethod()) {
             case PUT:
             case HEAD:
             case GET:
-                return wantDigest(Checksums.digestType(request))
-                      .flatMap(Checksums::parseWantDigest)
-                      .isPresent();
+                // Either header may be answered, see RfcResponseHandler.
+                return Stream.of(HttpExtHeader.WANT_REPR_DIGEST, HttpExtHeader.WANT_DIGEST)
+                      .map(DcacheResourceFactory::wantDigest)
+                      .flatMap(Optional::stream)
+                      .anyMatch(h -> Checksums.parseWantDigest(h).isPresent());
             default:
                 return false;
         }

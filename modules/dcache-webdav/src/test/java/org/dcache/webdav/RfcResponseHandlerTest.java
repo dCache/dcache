@@ -72,19 +72,41 @@ public class RfcResponseHandlerTest {
     }
 
     @Test
-    public void shouldPreferReprDigestWhenBothHeadersPresent() {
-        HttpServletRequest req = requestWith("adler32", "sha-256");
+    public void shouldSetBothHeadersWhenBothRequestedAndAvailable() {
+        HttpServletRequest req = requestWith("sha-256", "sha-256");
         new ServletRequest(req, mock(ServletContext.class));
 
         DcacheFileResource resource = mock(DcacheFileResource.class);
         given(resource.getRfcDigest(HttpExtHeader.WANT_REPR_DIGEST)).willReturn(Optional.of(REPR_DIGEST_VALUE));
+        given(resource.getRfcDigest(HttpExtHeader.WANT_DIGEST)).willReturn(Optional.of(DIGEST_VALUE));
         Response response = mock(Response.class);
 
         RfcResponseHandler.wrap(mock(WebDavResponseHandler.class))
               .respondHead(resource, response, mock(Request.class));
 
         then(response).should().setNonStandardHeader(HttpExtHeader.REPR_DIGEST, REPR_DIGEST_VALUE);
+        then(response).should().setNonStandardHeader(HttpExtHeader.DIGEST, DIGEST_VALUE);
+    }
+
+    /**
+     * RFC 9530 has no adler32: a file with only an adler32 checksum can answer only Want-Digest,
+     * also when the client sent Want-Repr-Digest as well.
+     */
+    @Test
+    public void shouldSetDigestWhenReprDigestCannotBeAnswered() {
+        HttpServletRequest req = requestWith("adler32", "sha-256");
+        new ServletRequest(req, mock(ServletContext.class));
+
+        DcacheFileResource resource = mock(DcacheFileResource.class);
+        given(resource.getRfcDigest(HttpExtHeader.WANT_REPR_DIGEST)).willReturn(Optional.empty());
+        given(resource.getRfcDigest(HttpExtHeader.WANT_DIGEST)).willReturn(Optional.of("adler32=03da0195"));
+        Response response = mock(Response.class);
+
+        RfcResponseHandler.wrap(mock(WebDavResponseHandler.class))
+              .respondHead(resource, response, mock(Request.class));
+
+        then(response).should().setNonStandardHeader(HttpExtHeader.DIGEST, "adler32=03da0195");
         then(response).should(never())
-              .setNonStandardHeader(ArgumentMatchers.eq(HttpExtHeader.DIGEST), ArgumentMatchers.anyString());
+              .setNonStandardHeader(ArgumentMatchers.eq(HttpExtHeader.REPR_DIGEST), ArgumentMatchers.anyString());
     }
 }
