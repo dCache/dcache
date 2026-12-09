@@ -146,6 +146,7 @@ import org.dcache.util.Checksum;
 import org.dcache.util.ChecksumType;
 import org.dcache.util.Checksums;
 import org.dcache.util.Exceptions;
+import org.dcache.util.HttpExtHeader;
 import org.dcache.util.NetworkUtils;
 import org.dcache.util.PingMoversTask;
 import org.dcache.util.RedirectedTransfer;
@@ -2220,10 +2221,11 @@ public class DcacheResourceFactory
                       null);
             }
 
-            String digestHeader = request.getHeader(digestType);
-
-            _rfcDigest = Checksums.decodeRfc(digestHeader, Checksums.RfcType.of(digestType)).stream().findFirst();
-
+            String reprDigest = request.getHeader(HttpExtHeader.REPR_DIGEST);
+            _rfcDigest = reprDigest != null
+                  ? Checksums.decodeRfc(reprDigest, Checksums.RfcType.RFC9530).stream().findFirst()
+                  : Checksums.decodeRfc(request.getHeader(HttpExtHeader.DIGEST),
+                        Checksums.RfcType.RFC3230).stream().findFirst();
 
             _archiveMetadata = Optional.ofNullable(ServletRequest.getRequest().getHeader("ArchiveMetadata"));
         }
