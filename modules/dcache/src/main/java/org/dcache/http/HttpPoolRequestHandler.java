@@ -67,6 +67,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.StandardOpenOption;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -78,7 +79,6 @@ import org.dcache.pool.movers.NettyTransferService;
 import org.dcache.pool.movers.RepositoryFileRegion;
 import org.dcache.pool.repository.OutOfDiskException;
 import org.dcache.util.Checksum;
-import org.dcache.util.ChecksumType;
 import org.dcache.util.Checksums;
 import org.dcache.util.HttpExtHeader;
 import org.dcache.vehicles.FileAttributes;
@@ -94,7 +94,6 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
           LoggerFactory.getLogger(HttpPoolRequestHandler.class);
 
     public static final String REFERRER_QUERY_PARAM = "dcache-http-ref";
-    private static String _digest = HttpExtHeader.DIGEST;
 
     private static final String RANGE_SEPARATOR = "-";
     private static final String RANGE_PRE_TOTAL = "/";
@@ -134,9 +133,12 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
      */
     private NettyTransferService<HttpProtocolInfo>.NettyMoverChannel _writeChannel;
 
-    private Optional<ChecksumType> _wantedDigest;
-
-    private Checksums.RfcType _rfcType;
+    /**
+     * The Want-Digest and Want-Repr-Digest values of the upload being received, answered once the
+     * upload is complete.
+     */
+    private Optional<String> _wantDigest;
+    private Optional<String> _wantReprDigest;
 
     /**
      * A simple data class to encapsulate the errors to return by the mover to the pool for file
@@ -168,22 +170,42 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
     @Override
     protected void resetRequestState() {
         _writeChannel = null;
-        _wantedDigest = Optional.empty();
-        _rfcType = Checksums.RfcType.RFC3230;
-        _digest = HttpExtHeader.DIGEST;
+        _wantDigest = Optional.empty();
+        _wantReprDigest = Optional.empty();
     }
 
-    private static Optional<String> wantDigest(HttpRequest request) {
-        List<String> wantDigests = request.headers().getAll(HttpExtHeader.WANT_DIGEST);
-        List<String> wantReprDigests = request.headers().getAll(HttpExtHeader.WANT_REPR_DIGEST);
-        List<String> digests = (wantReprDigests != null && ! wantReprDigests.isEmpty())
-                ? wantReprDigests : wantDigests;
-
-        return digests.isEmpty()
+    /**
+     * The value of a Want-Digest or Want-Repr-Digest header, combining repeated headers.
+     */
+    private static Optional<String> wantHeader(HttpRequest request, String name) {
+        List<String> values = request.headers().getAll(name);
+        return values.isEmpty()
               ? Optional.empty()
-              : Optional.of(digests.stream()
+              : Optional.of(values.stream()
                     .filter(s -> !s.isEmpty())
                     .collect(Collectors.joining(",")));
+    }
+
+    /**
+     * The Repr-Digest (RFC 9530) and Digest (RFC 3230) headers that answer the request's
+     * Want-Repr-Digest and Want-Digest, by header name.  The two are answered independently: a
+     * client may ask for both, and RFC 9530 offers no algorithm for which many files have a
+     * checksum (adler32), so answering only Want-Repr-Digest often leaves the client without one.
+     */
+    private static Map<String, String> digestHeaders(Optional<String> wantReprDigest,
+          Optional<String> wantDigest, FileAttributes attributes) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        wantReprDigest.flatMap(h -> Checksums.digestHeader(h, attributes, Checksums.RfcType.RFC9530))
+              .ifPresent(v -> headers.put(HttpExtHeader.REPR_DIGEST, v));
+        wantDigest.flatMap(h -> Checksums.digestHeader(h, attributes, Checksums.RfcType.RFC3230))
+              .ifPresent(v -> headers.put(HttpExtHeader.DIGEST, v));
+        return headers;
+    }
+
+    private static Map<String, String> digestHeaders(HttpRequest request,
+          FileAttributes attributes) {
+        return digestHeaders(wantHeader(request, HttpExtHeader.WANT_REPR_DIGEST),
+              wantHeader(request, HttpExtHeader.WANT_DIGEST), attributes);
     }
 
     private static Optional<Checksum> contentMd5Checksum(HttpRequest request) throws HttpException {
@@ -399,15 +421,6 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
         return true;
     }
 
-    private void setRfcType(HttpRequest request) {
-        List<String> wantReprDigest = request.headers().getAll(HttpExtHeader.WANT_REPR_DIGEST);
-        if (!wantReprDigest.isEmpty()) _rfcType = Checksums.RfcType.RFC9530;
-    }
-
-    private void setDigest() {
-        _digest = (_rfcType.equals(Checksums.RfcType.RFC9530)) ? HttpExtHeader.REPR_DIGEST : HttpExtHeader.DIGEST;
-    }
-
     /**
      * Single GET operation.
      * <p>
@@ -417,8 +430,6 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
     @Override
     protected ChannelFuture doOnGet(ChannelHandlerContext context,
           HttpRequest request) {
-        setRfcType(request);
-        setDigest();
         NettyTransferService<HttpProtocolInfo>.NettyMoverChannel file;
         List<HttpByteRange> ranges;
         long fileSize;
@@ -453,8 +464,7 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
             return context.writeAndFlush(
                   createErrorResponse(INTERNAL_SERVER_ERROR, e.getMessage()));
         }
-        Optional<String> digest = wantDigest(request)
-              .flatMap(h -> Checksums.digestHeader(h, file.getFileAttributes(), _rfcType));
+        Map<String, String> digests = digestHeaders(request, file.getFileAttributes());
 
         String closeHeader = request.headers().get(CONNECTION);
         boolean stopMover = closeHeader != null && closeHeader.equalsIgnoreCase("close");
@@ -463,7 +473,7 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
             /*
              * GET for a whole file
              */
-            context.write(new HttpGetResponse(fileSize, file, digest))
+            context.write(new HttpGetResponse(fileSize, file, digests))
                   .addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
             context.write(read(context, file, 0, fileSize - 1))
                   .addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
@@ -481,7 +491,7 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
              */
             HttpByteRange range = ranges.get(0);
             context.write(new HttpPartialContentResponse(range.getLower(), range.getUpper(),
-                        fileSize, digest))
+                        fileSize, digests))
                   .addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
             context.write(read(context, file, range.getLower(), range.getUpper()))
                   .addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
@@ -511,7 +521,7 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
             ByteBuf endMarker = createMultipartEnd();
             totalLen += endMarker.readableBytes();
 
-            context.write(new HttpMultipartResponse(digest, totalLen))
+            context.write(new HttpMultipartResponse(digests, totalLen))
                   .addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
             for (int i = 0; i < ranges.size(); i++) {
                 HttpByteRange range = ranges.get(i);
@@ -531,8 +541,6 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
 
     @Override
     protected ChannelFuture doOnPut(ChannelHandlerContext context, HttpRequest request) {
-        setRfcType(request);
-        setDigest();
         NettyTransferService<HttpProtocolInfo>.NettyMoverChannel file = null;
         Exception exception = null;
 
@@ -563,8 +571,10 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
             }
 
             file.getProtocolInfo().getWantedChecksums().forEach(file::addChecksumType);
-            _wantedDigest = wantDigest(request).flatMap(Checksums::parseWantDigest);
-            _wantedDigest.ifPresent(file::addChecksumType);
+            _wantDigest = wantHeader(request, HttpExtHeader.WANT_DIGEST);
+            _wantReprDigest = wantHeader(request, HttpExtHeader.WANT_REPR_DIGEST);
+            _wantDigest.flatMap(Checksums::parseWantDigest).ifPresent(file::addChecksumType);
+            _wantReprDigest.flatMap(Checksums::parseWantDigest).ifPresent(file::addChecksumType);
 
             if (is100ContinueExpected(request)) {
                 context.writeAndFlush(new DefaultFullHttpResponse(HTTP_1_1, CONTINUE))
@@ -630,10 +640,9 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
                         @Override
                         public void onSuccess(Void result) {
                             try {
-                                Optional<String> digest = _wantedDigest
-                                      .flatMap(t -> Checksums.digestHeader(t,
-                                            writeChannel.getFileAttributes(), _rfcType));
-                                var response = new HttpPutResponse(size, location, digest);
+                                Map<String, String> digests = digestHeaders(_wantReprDigest,
+                                      _wantDigest, writeChannel.getFileAttributes());
+                                var response = new HttpPutResponse(size, location, digests);
                                 if (writeChannel.getFileAttributes().isDefined(FileAttribute.MODIFICATION_TIME)) {
                                     response.headers().set("X-OC-MTime", "accepted");
                                 }
@@ -691,8 +700,6 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
 
     @Override
     protected ChannelFuture doOnHead(ChannelHandlerContext context, HttpRequest request) {
-        setRfcType(request);
-        setDigest();
         if (isBadRequest(request)) {
             return context.newSucceededFuture();
         }
@@ -700,9 +707,8 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
         try {
             NettyTransferService<HttpProtocolInfo>.NettyMoverChannel file = open(request, false);
 
-            Optional<String> digest = wantDigest(request)
-                  .flatMap(h -> Checksums.digestHeader(h, file.getFileAttributes(), _rfcType));
-            context.write(new HttpGetResponse(file.size(), file, digest))
+            Map<String, String> digests = digestHeaders(request, file.getFileAttributes());
+            context.write(new HttpGetResponse(file.size(), file, digests))
                   .addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
             return context.writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT);
         } catch (Redirect e) {
@@ -862,12 +868,12 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
 
         public HttpGetResponse(long fileSize,
               NettyTransferService<HttpProtocolInfo>.NettyMoverChannel file,
-              Optional<String> digest) {
+              Map<String, String> digests) {
             super(HTTP_1_1, OK);
             HttpProtocolInfo protocolInfo = file.getProtocolInfo();
             headers().add(ACCEPT_RANGES, BYTES);
             headers().add(CONTENT_LENGTH, fileSize);
-            digest.ifPresent(v -> headers().add(_digest, v));
+            digests.forEach(headers()::add);
             headers().add("Content-Disposition",
                   contentDisposition(protocolInfo.getDisposition(),
                         FsPath.create(protocolInfo.getPath()).name()));
@@ -882,7 +888,7 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
         public HttpPartialContentResponse(long lower,
               long upper,
               long total,
-              Optional<String> digest) {
+              Map<String, String> digests) {
             super(HTTP_1_1, PARTIAL_CONTENT);
 
             String contentRange = BYTES + RANGE_SP + lower + RANGE_SEPARATOR +
@@ -891,24 +897,24 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
             headers().add(ACCEPT_RANGES, BYTES);
             headers().add(CONTENT_LENGTH, String.valueOf((upper - lower) + 1));
             headers().add(CONTENT_RANGE, contentRange);
-            digest.ifPresent(v -> headers().add(_digest, v));
+            digests.forEach(headers()::add);
         }
     }
 
     private static class HttpMultipartResponse extends DefaultHttpResponse {
 
-        public HttpMultipartResponse(Optional<String> digest, long totalBytes) {
+        public HttpMultipartResponse(Map<String, String> digests, long totalBytes) {
             super(HTTP_1_1, PARTIAL_CONTENT);
             headers().add(ACCEPT_RANGES, BYTES);
             headers().add(CONTENT_LENGTH, totalBytes);
             headers().add(CONTENT_TYPE, MULTIPART_TYPE);
-            digest.ifPresent(v -> headers().add(_digest, v));
+            digests.forEach(headers()::add);
         }
     }
 
     private static class HttpPutResponse extends HttpTextResponse {
 
-        public HttpPutResponse(long size, URI location, Optional<String> digest)
+        public HttpPutResponse(long size, URI location, Map<String, String> digests)
               throws IOException {
             /* RFC 2616: 9.6. If a new resource is created, the origin server
              * MUST inform the user agent via the 201 (Created) response.
@@ -932,7 +938,7 @@ public class HttpPoolRequestHandler extends HttpRequestHandler {
                 headers().set(LOCATION, location);
             }
 
-            digest.ifPresent(v -> headers().add(_digest, v));
+            digests.forEach(headers()::add);
         }
     }
 
