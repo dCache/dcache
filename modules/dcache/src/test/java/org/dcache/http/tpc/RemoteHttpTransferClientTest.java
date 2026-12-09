@@ -19,6 +19,7 @@ package org.dcache.http.tpc;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
@@ -47,6 +48,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
@@ -56,6 +58,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.Adler32;
 import org.apache.http.HttpEntity;
 import org.apache.http.entity.ByteArrayEntity;
 import org.apache.http.impl.client.CloseableHttpClient;
@@ -230,6 +233,87 @@ public class RemoteHttpTransferClientTest {
 
         assertThat(received, contains(md5Checksum(DATA)));
         assertThat(requests, contains("GET /file", "HEAD /file"));
+    }
+
+    /**
+     * A server that answers Want-Repr-Digest only and then ignores Want-Digest, as dCache 12.0
+     * and 12.1 do, offers no adler32 checksum to a request with both headers.
+     */
+    @Test
+    public void shouldAskOnlyForDigestInHeadWhenGetOffersNone() throws Exception {
+        List<String> headWantReprDigest = new ArrayList<>();
+        handle("/file", e -> {
+            String wantDigest = e.getRequestHeaders().getFirst("Want-Digest");
+            String wantReprDigest = e.getRequestHeaders().getFirst("Want-Repr-Digest");
+            boolean offerAdler32 = wantReprDigest == null && wantDigest != null
+                  && wantDigest.contains("adler32");
+            if (e.getRequestMethod().equals("HEAD")) {
+                headWantReprDigest.add(String.valueOf(wantReprDigest));
+                respond(e, 200, null, offerAdler32
+                      ? new String[]{"Digest", "adler32=" + adler32(DATA)} : new String[0]);
+            } else {
+                respond(e, 200, DATA, offerAdler32
+                      ? new String[]{"Digest", "adler32=" + adler32(DATA)} : new String[0]);
+            }
+        });
+        List<Checksum> received = new ArrayList<>();
+        RemoteHttpTransferClient transfer = clientFor(info("/file", true));
+
+        transfer.get(received::add, entity -> entity.writeTo(new ByteArrayOutputStream()),
+              NO_PROGRESS, l -> {
+              });
+
+        assertThat(received, contains(adler32Checksum(DATA)));
+        assertThat(requests, contains("GET /file", "HEAD /file"));
+        assertThat(headWantReprDigest, contains("null"));
+    }
+
+    @Test
+    public void shouldAcceptDigestAlongsideReprDigest() throws Exception {
+        handle("/file", e -> respond(e, 200, DATA,
+              "Repr-Digest", "sha-256=:" + sha256Base64(DATA) + ":",
+              "Digest", "adler32=" + adler32(DATA)));
+        List<Checksum> received = new ArrayList<>();
+        RemoteHttpTransferClient transfer = clientFor(info("/file", true));
+
+        transfer.get(received::add, entity -> entity.writeTo(new ByteArrayOutputStream()),
+              NO_PROGRESS, l -> {
+              });
+
+        assertThat(received, containsInAnyOrder(adler32Checksum(DATA),
+              Checksum.fromBase64Value(ChecksumType.SHA256, sha256Base64(DATA))));
+        assertThat(requests, contains("GET /file"));
+    }
+
+    @Test
+    public void shouldUseDigestWhenReprDigestHasNoKnownAlgorithm() throws Exception {
+        handle("/file", e -> respond(e, 200, DATA,
+              "Repr-Digest", "unknown-algorithm=:AAAA:",
+              "Digest", "adler32=" + adler32(DATA)));
+        List<Checksum> received = new ArrayList<>();
+        RemoteHttpTransferClient transfer = clientFor(info("/file", true));
+
+        transfer.get(received::add, entity -> entity.writeTo(new ByteArrayOutputStream()),
+              NO_PROGRESS, l -> {
+              });
+
+        assertThat(received, contains(adler32Checksum(DATA)));
+        assertThat(requests, contains("GET /file"));
+    }
+
+    private static String adler32(byte[] data) {
+        Adler32 adler = new Adler32();
+        adler.update(data);
+        return String.format("%08x", adler.getValue());
+    }
+
+    private static Checksum adler32Checksum(byte[] data) {
+        return new Checksum(ChecksumType.ADLER32, adler32(data));
+    }
+
+    private static String sha256Base64(byte[] data) throws Exception {
+        return Base64.getEncoder().encodeToString(
+              MessageDigest.getInstance("SHA-256").digest(data));
     }
 
     @Test
