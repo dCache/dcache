@@ -313,11 +313,13 @@ public class RemoteHttpTransferClient {
         }
 
         // Work-around for Dynafed, which only supplies checksum information on
-        // HEAD requests.
+        // HEAD requests.  The HEAD request asks only for an RFC 3230 Digest:
+        // servers that support RFC 9530 may answer Want-Repr-Digest alone and
+        // ignore Want-Digest (as dCache 12.0 and 12.1 do), and Want-Repr-Digest
+        // offers no algorithm that many files have a checksum for (adler32).
         if (!haveReceivedChecksum && _info.isVerificationRequired()) {
             HttpHead head = buildHeadRequest(deadline);
             head.addHeader(HttpExtHeader.WANT_DIGEST, WANT_DIGEST_VALUE);
-            head.addHeader(HttpExtHeader.WANT_REPR_DIGEST, WANT_REPR_DIGEST_VALUE);
 
             try {
                 try (CloseableHttpResponse response = execute(head, null)) {
@@ -525,24 +527,17 @@ public class RemoteHttpTransferClient {
      * Extract all checksums the remote server reported in a response.
      */
     public Set<Checksum> checksumsFromResponse(HttpResponse response) {
-        String rfc3230 = headerValue(response, HttpExtHeader.DIGEST);
-        String rfc9530 = headerValue(response, HttpExtHeader.REPR_DIGEST);
-        Set<Checksum> digestChecksums = (rfc9530 != null)
-              ? Checksums.decodeRfc(rfc9530, Checksums.RfcType.RFC9530)
-              : Checksums.decodeRfc(rfc3230, Checksums.RfcType.RFC3230);
-
-        Optional<Checksum> contentMd5Checksum = decodeContentMd5(response);
-
-        Optional<Checksum> ocChecksum = decodeOcChecksum(response);
-
-        if (contentMd5Checksum.isEmpty() && ocChecksum.isEmpty()) {
-            return digestChecksums;
-        }
-
         Set<Checksum> combined = new HashSet<>();
-        combined.addAll(digestChecksums);
-        contentMd5Checksum.ifPresent(combined::add);
-        ocChecksum.ifPresent(combined::add);
+        String rfc9530 = headerValue(response, HttpExtHeader.REPR_DIGEST);
+        if (rfc9530 != null) {
+            combined.addAll(Checksums.decodeRfc(rfc9530, Checksums.RfcType.RFC9530));
+        }
+        String rfc3230 = headerValue(response, HttpExtHeader.DIGEST);
+        if (rfc3230 != null) {
+            combined.addAll(Checksums.decodeRfc(rfc3230, Checksums.RfcType.RFC3230));
+        }
+        decodeContentMd5(response).ifPresent(combined::add);
+        decodeOcChecksum(response).ifPresent(combined::add);
         return combined;
     }
 
