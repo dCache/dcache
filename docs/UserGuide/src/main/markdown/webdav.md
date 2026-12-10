@@ -396,9 +396,10 @@ specify the `--expect100-timeout` option with a large timeout value.
 
 Checksums are often used to verify a file's integrity.
 
-There are three ways of discovering or otherwise influencing checksums
-for files stored in dCache: RFC 3230 headers, WebDAV properties, and
-Content-MD5 headers.
+There are four ways of discovering or otherwise influencing checksums
+for files stored in dCache: RFC 3230 and RFC 9530 headers, WebDAV
+properties, Content-MD5 headers, and the `Digest` and `Repr-Digest`
+request headers supplied with an upload.
 
 The supported checksums in dCache are the following:
 `ADLER32`, `MD5`, `MD4`, `SHA-1`, `SHA-256`, `SHA-512`.
@@ -646,6 +647,58 @@ curl -D- -L -T /bin/bash -H "Content-MD5: $(md5sum /bin/echo | cut -d' ' -f1 | x
 The status message includes both the expected checksums and the actual
 checksums.  The `1:` indicates an ADLER32 checksum value, while the
 `2:` prefix indicates an MD5 checksum value.
+
+#### Supplying the checksum with Digest or Repr-Digest
+
+Instead of the older `Content-MD5` header, a client may state the
+checksum of the data it is uploading with the `Digest` (RFC 3230) or
+`Repr-Digest` (RFC 9530) request header.  dCache stores every checksum
+in those headers whose algorithm it supports (`adler32`, `md5`, `sha`,
+`sha-256` and `sha-512`) and uses them to verify the upload, exactly as
+it does for `Content-MD5`.  If the data does not match, the upload
+fails with a `400` status code and a `Checksum mismatch` message.
+
+Both headers are read: dCache takes checksums from `Digest` and from
+`Repr-Digest`, so a client may send either or both.  A header that
+contains only algorithms dCache does not understand does not hide the
+other header.
+
+Note that these headers are distinct from `Want-Digest` and
+`Want-Repr-Digest`.  The `Want-` headers ask dCache to send a checksum
+in its response and never carry a checksum themselves, so a value such
+as `Want-Digest: adler32` is not a checksum of the uploaded data.
+
+In the following example, the upload is verified against the SHA-256
+checksum sent in the `Repr-Digest` header.  RFC 9530 encodes the
+checksum as a base64 value between colons; the command
+`openssl dgst -sha256 -binary /bin/bash | base64` produces that value
+for the local file.
+
+```console-user
+curl -D- -L -T /bin/bash -H "Repr-Digest: sha-256=:$(openssl dgst -sha256 -binary /bin/bash | base64):" -E /tmp/x509up_u1000 https://dcache.example.org/Users/paul/file-repr-digest
+|HTTP/1.1 100 Continue
+|
+|HTTP/1.1 201 Created
+|Date: Wed, 10 Dec 2026 12:00:00 GMT
+|Server: dCache/12.2.0-SNAPSHOT
+|Accept-Ranges: bytes
+|ETag: "0000B3F5C18D28A44C2E1B21D9D0A8E5C0_1765238400"
+|Transfer-Encoding: chunked
+```
+
+The RFC 3230 `Digest` header uses the same base64 value without the
+colons, and may carry several checksums at once.  In this example the
+upload is verified against both the MD5 and the SHA-256 checksum:
+
+```console-user
+curl -D- -L -T /bin/bash -H "Digest: md5=$(md5sum /bin/bash | cut -d' ' -f1 | xxd -r -p | base64),sha-256=$(openssl dgst -sha256 -binary /bin/bash | base64)" -E /tmp/x509up_u1000 https://dcache.example.org/Users/paul/file-digest
+```
+
+Both checksums are stored with the uploaded file and are reported by a
+subsequent `HEAD` request, or by the `Checksums` WebDAV property.
+However, a checksum supplied in this way is *not* returned in the
+`Digest` response header of the upload: for that, the client must also
+include a `Want-Digest` (or `Want-Repr-Digest`) request header.
 
 ## Directory operations
 
