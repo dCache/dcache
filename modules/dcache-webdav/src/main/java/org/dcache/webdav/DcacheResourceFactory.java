@@ -108,6 +108,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.EnumSet;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -1645,6 +1646,20 @@ public class DcacheResourceFactory
         return Optional.of(sb.toString());
     }
 
+    /**
+     * The checksums a client sends with an upload in the Repr-Digest (RFC 9530) and Digest
+     * (RFC 3230) headers.  Both headers are read, and all checksums in them that dCache
+     * understands are returned: a header with no usable checksum doesn't hide the other.
+     */
+    static Set<Checksum> clientChecksums(HttpServletRequest request) {
+        Set<Checksum> checksums = new HashSet<>();
+        checksums.addAll(Checksums.decodeRfc(request.getHeader(HttpExtHeader.REPR_DIGEST),
+              Checksums.RfcType.RFC9530));
+        checksums.addAll(Checksums.decodeRfc(request.getHeader(HttpExtHeader.DIGEST),
+              Checksums.RfcType.RFC3230));
+        return checksums;
+    }
+
     private static boolean isDigestRequested() {
         switch (HttpManager.request().getMethod()) {
             case PUT:
@@ -2020,7 +2035,7 @@ public class DcacheResourceFactory
     private class WriteTransfer extends HttpTransfer {
 
         private final Optional<Checksum> _contentMd5;
-        private final Optional<Checksum> _rfcDigest;
+        private final Set<Checksum> _clientChecksums;
         /** optional hits to tape system how to store the file */
         private final Optional<String> _archiveMetadata;
 
@@ -2044,10 +2059,7 @@ public class DcacheResourceFactory
                       null);
             }
 
-            String digestHeader = request.getHeader(digestType);
-
-            _rfcDigest = Checksums.decodeRfc(digestHeader, Checksums.RfcType.of(digestType)).stream().findFirst();
-
+            _clientChecksums = clientChecksums(request);
 
             _archiveMetadata = Optional.ofNullable(ServletRequest.getRequest().getHeader("ArchiveMetadata"));
         }
@@ -2103,8 +2115,8 @@ public class DcacheResourceFactory
                 setChecksum(_contentMd5.get());
             }
 
-            if (_rfcDigest.isPresent()) {
-                setChecksum(_rfcDigest.get());
+            for (Checksum checksum : _clientChecksums) {
+                setChecksum(checksum);
             }
 
             getMaxUploadSize().ifPresent(this::setMaximumLength);
