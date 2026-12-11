@@ -213,6 +213,8 @@ Both the state of the local replica and that of the target replica can be specif
 
 Transfers are subject to the checksum computiton policy of the target pool. Thus checksums are verified if and only if the target pool is configured to do so. For existing replicas, the checksum is only verified if the verify option was specified on the migration job.
 
+If the number of requested replicas exceeds the number of available target pools, the job either waits for further targets or limits the number of replicas to that of the currently available targets; see the `-target-deficit-mode` option. With limit mode, a file for which no target replica could be established is finished with a note in the job's notes and its source replica is left unchanged. Such a file does not count as a successfully migrated file, so `migration move` does not delete the source replica in this situation.
+
 Jobs can be marked permanent. Permanent jobs never terminate and are stored in the pool setup file with the `save` command. Permanent jobs watch the repository for state changes and copy any replicas that match the selection criteria, even replicas added after the job was created. Notice that any state change will cause a replica to be reconsidered and enqueued if it matches the selection criteria MDASH also replicas that have been copied before.
 
 Several options allow an expression to be specified. The following operators are recognized: `<`, `<=`, `==`, `!=`, `>=`, `>`, `lt`, `le`, `eq`, `ne`, `ge`, `gt`, `~=`, `!~`, `+`, `-`, `*`, `/`, `%`, `div`, `mod`, `|`, `&`, `^`, `~`, `&&`, `||`, `!`, `and`, `or`, `not`, `?:`, `=`. Literals may be integer literals, floating point literals, single or double quoted string literals, and boolean true and false. Depending on the context, the expression may refer to constants.
@@ -305,6 +307,15 @@ Force checksum computation when an existing target is updated.
 
 -eager
 Copy replicas rather than retrying when pools with existing replicas fail to respond.
+
+-target-deficit-mode=wait|limit
+Behaviour when the requested number of replicas exceeds the number of available targets:
+
+wait
+the job waits for additional target pools to become available. This is the default.
+
+limit
+the number of replicas is limited to that of the currently available targets. If no target replica is established for a file, that file is finished with a deficit note, its source replica is left unchanged, and it is not counted as a migrated file.
 
 -exclude=pool\[,pool...\]
 Exclude target pools. Single character (`?`) and multi character (`*`) wildcards may be used.
@@ -477,6 +488,9 @@ Attempting to cancel transfer
 Cancelled
 Task cancelled, file was not copied
 
+InsufficientReplicas
+No target replica could be established; the source replica was left unchanged and the file is not counted as migrated. Only relevant for jobs with `-target-deficit-mode=limit`.
+
 Failed
 The task failed
 
@@ -512,6 +526,8 @@ migration move [<options>] <target>...
 ### Description
 
 Moves replicas to other pools. The source replica is deleted. Similar to `migration copy`, but with different defaults. Accepts the same options as `migration copy`. Equivalent to: `migration copy` -smode=delete -tmode=same -pins=move
+
+When using `-target-deficit-mode=limit`, a file for which no target replica could be established is not moved: the source replica is left unchanged and the file is not counted as migrated.
 
 ## migration suspend
 
