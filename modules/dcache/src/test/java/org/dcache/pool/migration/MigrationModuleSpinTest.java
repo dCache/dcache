@@ -1,13 +1,15 @@
 package org.dcache.pool.migration;
 
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
 import org.dcache.cells.CellStub;
-import org.dcache.namespace.FileAttribute;
 import org.dcache.pool.repository.CacheEntry;
 import org.dcache.pool.repository.Repository;
 import org.dcache.vehicles.FileAttributes;
@@ -15,9 +17,12 @@ import org.junit.Before;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -38,6 +43,7 @@ public class MigrationModuleSpinTest {
     private JobDefinition definition;
     private Repository repository;
     private Predicate<CacheEntry> filter;
+    private final Deque<Runnable> callbacks = new ArrayDeque<>();
 
     private JobDefinition createJobDefinition(boolean waitForTargets) {
         CacheEntryMode mode = new CacheEntryMode(CacheEntryMode.State.SAME,
@@ -69,6 +75,12 @@ public class MigrationModuleSpinTest {
     public void setUp() {
         context = mock(MigrationContext.class);
         executor = mock(ScheduledExecutorService.class);
+        doAnswer(invocation -> {
+            callbacks.add(invocation.getArgument(0));
+            return null;
+        }).when(executor).execute(any(Runnable.class));
+        when(executor.scheduleWithFixedDelay(any(), anyLong(), anyLong(), any()))
+              .thenReturn(mock(ScheduledFuture.class));
         poolList = mock(RefreshablePoolList.class);
         sourceList = mock(RefreshablePoolList.class);
         repository = mock(Repository.class);
@@ -96,14 +108,6 @@ public class MigrationModuleSpinTest {
         // Mock pool list to return empty list (no pools available)
         when(poolList.getPools()).thenReturn(ImmutableList.of());
         when(poolList.getOfflinePools()).thenReturn(ImmutableList.of());
-
-        FileAttributes attributes = mock(FileAttributes.class);
-        when(attributes.isDefined(FileAttribute.LOCATIONS)).thenReturn(true);
-        when(attributes.getLocations()).thenReturn(Collections.emptyList());
-
-        // We need to make sure any CacheEntry returns these attributes
-        // But CacheEntry is mocked in test methods.
-        // I'll add a helper or just set it up in test methods.
     }
 
     @Test(timeout = 5000)
@@ -133,8 +137,10 @@ public class MigrationModuleSpinTest {
         ArgumentCaptor<Runnable> captor = ArgumentCaptor.forClass(Runnable.class);
         verify(executor).submit(captor.capture());
         captor.getValue().run();
+        runCallbacks();
 
-        // If the bug is fixed, the job should finish without sleeping/spinning
+        assertEquals(Job.State.FINISHED, job.getState());
+        verify(context).unlock(pnfsId);
         verify(executor, times(0)).schedule(any(Runnable.class), anyLong(), any(TimeUnit.class));
     }
 
@@ -167,9 +173,10 @@ public class MigrationModuleSpinTest {
         ArgumentCaptor<Runnable> captor = ArgumentCaptor.forClass(Runnable.class);
         verify(executor).submit(captor.capture());
         captor.getValue().run();
+        runCallbacks();
 
-        // If the fix works, the task should complete (with insufficient replicas) and NOT retry.
-        // So getPools() should be called at least once.
+        assertEquals(Job.State.FINISHED, job.getState());
+        verify(context).unlock(pnfsId);
         verify(poolList, atLeast(1)).getPools();
 
         // Verify that Job did NOT sleep (schedule was not called for sleeping)
@@ -216,5 +223,13 @@ public class MigrationModuleSpinTest {
 
         // Verify that execute was NOT called (Task was not started)
         verify(executor, times(0)).execute(any(Runnable.class));
+    }
+
+    private void runCallbacks() {
+        int count = 0;
+        while (!callbacks.isEmpty()) {
+            assertTrue("Callbacks must finish without a retry spin", count++ < 100);
+            callbacks.remove().run();
+        }
     }
 }

@@ -913,6 +913,21 @@ public class Job
         }
     }
 
+    @Override
+    public void taskSkipped(Task task, String msg) {
+        _lock.lock();
+        try {
+            PnfsId pnfsId = task.getPnfsId();
+            _running.remove(pnfsId);
+            _sizes.remove(pnfsId);
+            _context.unlock(pnfsId);
+            addNote(new Note(task.getId(), pnfsId, msg));
+            schedule();
+        } finally {
+            _lock.unlock();
+        }
+    }
+
     public Object messageArrived(CellMessage envelope, PoolMigrationJobCancelMessage message) {
         DelayedReply reply = new DelayedReply();
         _lock.lock();
