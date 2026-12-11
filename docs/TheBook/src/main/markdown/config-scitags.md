@@ -32,7 +32,7 @@ The behavior is:
    relays (uploads and downloads that are not redirected, and proxied third-party copies) it is
    the WebDAV door, and the pool then sends no marker.
 4. dCache sends Firefly markers to:
-   - the data-flow destination host on UDP 10514 (default), and
+   - the remote party's host on UDP 10514 (default), whatever the direction of the data, and
    - optionally, an additional configured collector.
 
 Supported marker protocols:
@@ -111,9 +111,12 @@ pool.firefly.storage-statistics=true
 
 Notes:
 
-- If no destination is configured, markers are sent only to the peer host at UDP 10514.
+- If no destination is configured, markers are sent only to the remote party's host at UDP
+  10514.
 - If set, dCache sends an additional copy to that collector (unless it equals the primary destination).
-- Exclusion requires both source and destination addresses to match configured local subnets.
+- Exclusion requires both the remote and the local address to match configured local subnets. This
+does not depend on the direction of the data and therefore not on which end is reported as
+source.
 - When a WebDAV door relays data, the door sends the markers and the pool sends none. The
   door must therefore have firefly enabled for such transfers to be marked.
 - Firefly settings may be given once for the whole site, or per service where a service must
@@ -286,6 +289,7 @@ Current invocation is from:
   `((IpProtocolInfo) mover.getProtocolInfo()).getSocketAddress()`, as the remote endpoint,
 - uses `mover.getLocalEndpoint()` as the local endpoint when available,
 - otherwise tries `deriveLocalEndpoint(remoteEndpoint)` via `NetworkUtils.getLocalAddress(...)`,
+- takes the direction from the mover: one that created the file received the data,
 - calls `transferLifeCycle.onEnd(...)` when either direct or derived local endpoint is available,
 - logs structured skip reasons when end-marker invocation cannot proceed.
 
@@ -356,7 +360,9 @@ Fallback activity-id defaults to `1`.
 
 The service's `excludes` property (`pool.firefly.excludes` or `webdav.firefly.excludes`) builds an
 OR-combined subnet predicate.
-Transfer is excluded only when both source and destination addresses match excluded subnets.
+Transfer is excluded only when both the remote and the local address match excluded subnets.
+The test is applied to the two ends of the connection, not to the reported source and
+destination, so it is unaffected by the direction of the data.
 
 ## Firefly payload details
 
@@ -375,7 +381,8 @@ Main JSON sections:
 - `flow-lifecycle` with `state`, `start-time`, optional `end-time`, `current-time`
 - `flow-id` with AFI, IPs, ports, and protocol
 - `context` with `experiment-id`, `activity-id`, and `application`: the transfer protocol
-  followed by the dCache release that sent the firefly, e.g. `https dCache/11.2.10`
+  followed by the dCache release that sent the firefly, e.g. `https dCache/11.2.10`; just
+  `dCache/<release>` when the protocol is not known
 - `usage` (`received`, `sent`)
 - optional `storage-stats` when `pool.firefly.storage-statistics=true`
 
@@ -466,7 +473,11 @@ Look for:
 - `scitags event=marker state=start ...`
 - `scitags event=marker state=end ... bytesRead=... bytesWritten=...`
 
-Marker skip conditions now carry explicit `reason=` codes in structured debug messages.
+Marker skip conditions now carry explicit `reason=` codes in structured debug messages. Marker
+events and skips also report `source=`, `destination=` and `direction=` (`inbound` or `outbound`),
+where source and destination follow the convention described in "Source and destination".
+`bytesRead` and `bytesWritten` stay as the mover reports them, counted from the side of the
+dCache node, and are not swapped with the direction.
 
 ### Packet-level verification
 
