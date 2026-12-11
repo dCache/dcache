@@ -82,6 +82,26 @@ GET {{frontend-door}}{{endpoint}}{{labels}}/webdavstep
 %}
 
 
+### list collection root
+GET {{webdav-door}}/.(collection)
+
+> {%
+  client.test("List collection root", function () {
+    client.assert(response.status === 200, "Expected 200, got " + response.status);
+  });
+%}
+
+
+### list "webdavstep" label directory
+GET {{webdav-door}}/.(collection)/webdavstep
+
+> {%
+  client.test("List webdavstep label directory", function () {
+    client.assert(response.status === 200, "Expected 200, got " + response.status);
+  });
+%}
+
+
 ### make sure readme file  could be downloaded
 GET {{webdav-door}}/.(collection)(webdavstep)/{{readmeName}}
 Content-Type: application/octet-stream

@@ -822,10 +822,10 @@ public class JdbcFs implements FileSystemProvider, LeaderLatchListener {
             }
             _inoCache.put(stat.getId(), stat.getIno());
             _idCache.put(stat.getIno(), stat.getId());
-            if (id.startsWith("FFFF")) {
+            if (id.startsWith("FFFFF")) {
+                return new FsInode_LABELS(this, stat.getIno(), stat);
+            } else if (id.startsWith("FFFF")) {
                 return new FsInode_LABEL(this, stat.getIno(), stat);
-            } else if (id.startsWith("FFFFF")) {
-                return new FsInode(this, stat.getIno(), FsInodeType.LABELS, 0, stat);
             } else {
                 return new FsInode(this, stat.getIno(), FsInodeType.INODE, 0, stat);
             }

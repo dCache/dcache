@@ -374,11 +374,15 @@ public class FsSqlDriver implements AutoCloseable {
     }
 
     public Stat stat(String id) {
+        if (id.startsWith("FFFFF")) {
+            // .(collection) is a virtual directory, not stored in the DB
+            return statLabelsParent();
+        }
         if (id.startsWith("FFFF")) {
-            int labelId = Integer.parseInt((id.substring(20, id.length())), 16);
+            long labelId = Long.parseLong(id.substring(20), 16);
             return _jdbc.query(
                   "SELECT * FROM t_labels_ref where label_id=?",
-                  ps -> ps.setString(1, String.valueOf(labelId)),
+                  ps -> ps.setLong(1, labelId),
                   rs -> rs.next() ? toStatForLabel(rs) : null);
         }
         return _jdbc.query(
@@ -1560,7 +1564,7 @@ public class FsSqlDriver implements AutoCloseable {
      * set stat for virtual dirs parent .(collection)
      *
      */
-    public Stat statLabelsParent() throws ChimeraFsException {
+    public Stat statLabelsParent() {
         Timestamp now = new Timestamp(System.currentTimeMillis());
         Stat stat = new Stat();
         String pnfsIdSecond = "FFFFF000000000000000";
