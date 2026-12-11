@@ -923,7 +923,9 @@ public class MigrationModule
                     "wait:\n" +
                     "    wait for new targets to become available.\n" +
                     "limit:\n" +
-                    "    limit the number of replicas to that of the currently-available targets.\n")
+                    "    limit the number of replicas to that of the currently-available targets.\n" +
+                    "    If no target replica is established, finish with a deficit note and\n" +
+                    "    leave the source unchanged, without counting a successful migration.\n")
         String targetDeficitMode = "wait";
 
         @Argument(metaVar = "target",
