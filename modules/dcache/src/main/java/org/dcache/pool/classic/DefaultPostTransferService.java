@@ -226,6 +226,19 @@ public class DefaultPostTransferService extends AbstractCellComponent implements
             finished.setReply(mover.getErrorCode(), mover.getErrorMessage());
         }
 
+        // Fireflies are best effort: a failure to send one must neither stop the door from
+        // learning the outcome of the transfer nor the billing record.
+        try {
+            sendEndMarker(mover, moverInfoMessage);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to send end firefly for {}: {}",
+                  mover.getFileAttributes().getPnfsId(), e.toString());
+        }
+
+        _door.notify(mover.getPathToDoor(), finished);
+    }
+
+    private void sendEndMarker(Mover<?> mover, MoverInfoMessage moverInfoMessage) {
         if (transferLifeCycle == null) {
             SCITAGS_LOGGER.debug(
                   "scitags lifecycle=end skip reason=no-transfer-lifecycle protocol={} pnfsid={} transferTag={}",
@@ -294,8 +307,6 @@ public class DefaultPostTransferService extends AbstractCellComponent implements
                 }
             }
         }
-
-        _door.notify(mover.getPathToDoor(), finished);
     }
 
     private static boolean hasNoDataConnection(Mover<?> mover) {
