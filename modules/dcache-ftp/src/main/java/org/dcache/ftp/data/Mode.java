@@ -69,7 +69,7 @@ public abstract class Mode extends AbstractMultiplexerListener {
     private ServerSocketChannel _channel;
 
     /**
-     * Local adress of _channel.  Cached to avoid ClosedChannelException.
+     * Local address of _channel.  Cached to avoid ClosedChannelException.
      */
     private SocketAddress _listeningOn;
 
