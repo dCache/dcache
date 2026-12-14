@@ -64,7 +64,21 @@ export async function mv(r: NameSpaceRequest, destination: string) {
         throw new TypeError("provided FileMetaDataRequest has no path set")
     }
     const body = JSON.stringify({action: "mv", destination: destination});
-    await postNameSpaceRequest(body, r);
+    await postNameSpaceAction(body, r);
+}
+
+export async function rm(r: NameSpaceRequest) {
+    if (!r.path) {
+        throw new TypeError("provided FileMetaDataRequest has no path set")
+    }
+    const response = await fetch(new Request(`${endpoint}namespace${r.path}`, {
+        method: "DELETE",
+        headers: buildHeaders(r.upauth),
+        credentials: "include"
+    }));
+    if (!response.ok) {
+        throw new Error(`${response.status}: ${response.statusText}`);
+    }
 }
 
 export async function mkdir(r: NameSpaceRequest, name: string) {
@@ -72,7 +86,7 @@ export async function mkdir(r: NameSpaceRequest, name: string) {
         throw new TypeError("no parent path configured")
     }
     const body = JSON.stringify({action: "mkdir", name: name})
-    await postNameSpaceRequest(body, r);
+    await postNameSpaceAction(body, r);
 }
 
 export async function rename(r: NameSpaceRequest, newName: string) {
@@ -83,7 +97,7 @@ export async function rename(r: NameSpaceRequest, newName: string) {
     await mv(r, destination);
 }
 
-export async function postNameSpaceRequest(body: BodyInit, r: NameSpaceRequest) {
+export async function postNameSpaceAction(body: BodyInit, r: NameSpaceRequest) {
     const response = await fetch(new Request(`${endpoint}namespace${r.path}`, {
         method: "POST",
         headers: buildHeaders(r.upauth),

@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { fileAttributes, ls, mkdir, mv, postNameSpaceRequest, rename } from '../namespace.ts';
+import { fileAttributes, ls, mkdir, mv, postNameSpaceAction, rename, rm } from '../namespace.ts';
 import { buildHeaders } from '../util.ts';
 import type {FileAttributes, NameSpaceRequest} from '../../types/types.ts';
 
@@ -158,11 +158,11 @@ describe('mv', () => {
     });
 });
 
-describe('postNameSpaceRequest', () => {
+describe('postNameSpaceAction', () => {
     test('throws on non-ok response', async () => {
         vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeResponse(false, null, 403, 'Forbidden')));
 
-        await expect(postNameSpaceRequest('{}', { ...mockRequest, path: '/some/path' }))
+        await expect(postNameSpaceAction('{}', { ...mockRequest, path: '/some/path' }))
             .rejects.toThrow('403: Forbidden');
     });
 });
@@ -190,6 +190,50 @@ describe('mkdir', () => {
         vi.stubGlobal('fetch', fetchMock);
 
         await expect(mkdir(mockRequest, 'newdir')).rejects.toThrow(TypeError);
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+});
+
+describe('rm', () => {
+    const r: NameSpaceRequest = { ...mockRequest, path: '/some/path/file' };
+
+    beforeEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test('sends DELETE to the namespace path of the entry', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, { status: 'success' }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await rm(r);
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const request: Request = fetchMock.mock.calls[0][0];
+        expect(request.method).toBe('DELETE');
+        expect(request.url).toContain('api/v1/namespace/some/path/file');
+    });
+
+    test('sends the authorisation header', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(makeResponse(true, { status: 'success' }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await rm(r);
+
+        const request: Request = fetchMock.mock.calls[0][0];
+        expect(request.headers.get('Authorization')).toBe(buildHeaders(r.upauth).get('Authorization'));
+    });
+
+    test('throws on non-ok response', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeResponse(false, null, 404, 'Not Found')));
+
+        await expect(rm(r)).rejects.toThrow('404: Not Found');
+    });
+
+    test('rejects when path is missing, without sending a request', async () => {
+        const fetchMock = vi.fn();
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(rm(mockRequest)).rejects.toThrow(TypeError);
         expect(fetchMock).not.toHaveBeenCalled();
     });
 });
