@@ -21,6 +21,10 @@ export interface FileAttributes {
     labels: string[] | null;
     qosPolicy: string | null;
     qosState: number | null;
+    /** Where the file is now (disk, tape, disk+tape, volatile). Only returned with ?qos=true. */
+    currentQos?: string;
+    /** Where the file is moving to. Only set while it is in transition. */
+    targetQos?: string;
     locations: string[] | null;
     children?: FileAttributes[];
 }
@@ -79,10 +83,7 @@ export interface ViewConfig {
     [key: string]: string | undefined;
 }
 
-export type LabelAction = 'set-label' | 'rm-label';
-
-export interface LabelRequest {
+export interface QosRequest {
     path: string;
-    label: string;
     upauth?: string;
 }
