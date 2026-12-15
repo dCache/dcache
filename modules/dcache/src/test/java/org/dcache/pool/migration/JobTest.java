@@ -504,6 +504,51 @@ public class JobTest {
         assertTrue(pool.retries.isEmpty());
     }
 
+    @Test
+    public void shouldForceCancelWithoutSendingWhenNoTargetWasSelected() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, false);
+        when(pool.poolList.getPools()).thenReturn(ImmutableList.of());
+        pool.job.start(List.of(pool.entry));
+        assertForceCancelsWithoutTarget(pool);
+    }
+
+    @Test
+    public void shouldForceCancelAfterOneCopyWhenNextTargetCouldNotBeSelected() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 2, false);
+        PoolManagerPoolInformation other = mock(PoolManagerPoolInformation.class);
+        when(other.getName()).thenReturn("pool-c");
+        PoolManagerPoolInformation first = pool.poolList.getPools().getFirst();
+        when(pool.poolList.getPools()).thenReturn(ImmutableList.of(first, other));
+        pool.start();
+        PoolMigrationCopyReplicaMessage request = pool.requests.remove();
+        pool.replies.remove().set(request);
+        runCallbacks();
+        pool.job.messageArrived(new PoolMigrationCopyFinishedMessage(
+              request.getUUID(), request.getPool(), PNFS_ID));
+        assertForceCancelsWithoutTarget(pool);
+    }
+
+    private void assertForceCancelsWithoutTarget(Pool pool) throws Exception {
+        assertTrue(pool.context.isActive(PNFS_ID));
+        Runnable noTarget = callbacks.remove();
+        assertTrue(callbacks.isEmpty());
+        int scheduledTimers = pool.taskTimers.size();
+
+        pool.job.cancel(true, "test cancellation");
+        assertEquals(1, callbacks.size());
+        runCallbacks();
+        noTarget.run();
+        assertTrue(callbacks.isEmpty());
+
+        pool.assertSourceUnchanged();
+        assertEquals(Job.State.CANCELLED, pool.job.getState());
+        assertFalse(pool.context.isActive(PNFS_ID));
+        assertTrue(pool.requests.isEmpty());
+        assertEquals(scheduledTimers, pool.taskTimers.size());
+        assertTrue(pool.retries.isEmpty());
+        assertTrue(pool.info().contains("Completed  : 0 files; 0 bytes"));
+    }
+
     private void runCallbacks() {
         int count = 0;
         while (!callbacks.isEmpty()) {

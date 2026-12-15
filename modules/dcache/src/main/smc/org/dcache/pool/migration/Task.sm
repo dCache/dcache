@@ -265,6 +265,11 @@ Exit
                             + ctxt.getTarget());
                 }
         cancel
+                [ !ctxt.hasTarget() ]
+                Cancelled
+                {
+                }
+        cancel
                 Cancelling
                 {
                 }
