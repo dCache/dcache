@@ -1,6 +1,9 @@
 package org.dcache.webdav;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.is;
 import static org.junit.Assert.assertEquals;
 import static org.mockito.BDDMockito.given;
@@ -12,10 +15,67 @@ import java.util.List;
 import java.util.Optional;
 import javax.servlet.ServletContext;
 import javax.servlet.http.HttpServletRequest;
+import org.dcache.util.Checksum;
+import org.dcache.util.ChecksumType;
 import org.dcache.util.HttpExtHeader;
 import org.junit.Test;
 
 public class DcacheResourceFactoryTest {
+
+    private static final Checksum ADLER32 = new Checksum(ChecksumType.ADLER32, "03da0195");
+    private static final String SHA256_BASE64 = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
+    private static final Checksum SHA256 =
+          Checksum.fromBase64Value(ChecksumType.SHA256, SHA256_BASE64);
+    private static final String MD5_BASE64 = "1B2M2Y8AsgTpgAmY7PhCfg==";
+    private static final Checksum MD5 = Checksum.fromBase64Value(ChecksumType.MD5_TYPE, MD5_BASE64);
+
+    private static HttpServletRequest uploadWith(String... headers) {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        for (int i = 0; i < headers.length; i += 2) {
+            given(request.getHeader(headers[i])).willReturn(headers[i + 1]);
+        }
+        return request;
+    }
+
+    @Test
+    public void shouldTakeUploadChecksumsFromBothDigestHeaders() {
+        HttpServletRequest request = uploadWith(
+              HttpExtHeader.REPR_DIGEST, "sha-256=:" + SHA256_BASE64 + ":",
+              HttpExtHeader.DIGEST, "adler32=03da0195");
+
+        assertThat(DcacheResourceFactory.clientChecksums(request),
+              containsInAnyOrder(ADLER32, SHA256));
+    }
+
+    @Test
+    public void shouldTakeAllUploadChecksumsFromDigest() {
+        HttpServletRequest request = uploadWith(HttpExtHeader.DIGEST,
+              "adler32=03da0195,md5=" + MD5_BASE64);
+
+        assertThat(DcacheResourceFactory.clientChecksums(request),
+              containsInAnyOrder(ADLER32, MD5));
+    }
+
+    @Test
+    public void shouldTakeUploadChecksumFromDigestWhenReprDigestHasNoKnownAlgorithm() {
+        HttpServletRequest request = uploadWith(
+              HttpExtHeader.REPR_DIGEST, "unknown-algorithm=:AAAA:",
+              HttpExtHeader.DIGEST, "adler32=03da0195");
+
+        assertThat(DcacheResourceFactory.clientChecksums(request), contains(ADLER32));
+    }
+
+    /**
+     * Want-Digest asks for a checksum in the response; it carries none (issue #8383).
+     */
+    @Test
+    public void shouldNotTakeUploadChecksumFromWantDigest() {
+        HttpServletRequest request = uploadWith(
+              HttpExtHeader.WANT_DIGEST, "adler32",
+              HttpExtHeader.WANT_REPR_DIGEST, "sha-256");
+
+        assertThat(DcacheResourceFactory.clientChecksums(request), is(empty()));
+    }
 
     @Test
     public void shouldFindSciTagHeaderIgnoringCase() {
