@@ -1,5 +1,7 @@
 package org.dcache.pool.migration;
 
+import static diskCacheV111.util.CacheException.NO_POOL_ONLINE;
+
 /**
  * Callback interface for migration Task completion.
  */
@@ -27,4 +29,11 @@ public interface TaskCompletionHandler {
      */
     void taskCompleted(Task task);
     default void taskCompletedWithNote(Task task, String msg) { taskCompleted(task); }
+
+    /**
+     * No target replica was established. Handlers that require a copy treat this as a failure.
+     */
+    default void taskSkipped(Task task, String msg) {
+        taskFailedPermanently(task, NO_POOL_ONLINE, msg);
+    }
 }
