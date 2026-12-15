@@ -1,0 +1,557 @@
+### Pools: add pool
+POST {{frontend-door}}{{endpoint}}{{pools}}
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu-pool", "disabled": true}
+
+> {%
+    client.test("Add pool", function() {
+        client.assert(response.status === 201, "Expected 201, got " + response.status);
+    });
+%}
+
+### Pools: add existing pool -- should give a conflict
+POST {{frontend-door}}{{endpoint}}{{pools}}
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu-pool"}
+
+> {%
+    client.test("Add existing pool", function() {
+        client.assert(response.status === 409, "Expected 409, got " + response.status);
+    });
+%}
+
+### Pools: add pool with invalid name -- should give a bad request
+POST {{frontend-door}}{{endpoint}}{{pools}}
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "-disabled"}
+
+> {%
+    client.test("Add pool with invalid name", function() {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+    });
+%}
+
+### Pools: change pool settings
+PATCH {{frontend-door}}{{endpoint}}{{pools}}/ci-psu-pool
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"noping": true, "rdonly": false}
+
+> {%
+    client.test("Change pool settings", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Pools: change settings of missing pool -- should give not found
+PATCH {{frontend-door}}{{endpoint}}{{pools}}/ci-psu-missing
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"rdonly": true}
+
+> {%
+    client.test("Change settings of missing pool", function() {
+        client.assert(response.status === 404, "Expected 404, got " + response.status);
+    });
+%}
+
+### Pools: change pool settings with invalid JSON -- should give a bad request
+PATCH {{frontend-door}}{{endpoint}}{{pools}}/ci-psu-pool
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"rdonly": "maybe"}
+
+> {%
+    client.test("Change pool settings with invalid value", function() {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+    });
+%}
+
+### Pool groups: add pool group
+POST {{frontend-door}}{{endpoint}}/poolgroups
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu-pgroup", "tags": ["site=ci"]}
+
+> {%
+    client.test("Add pool group", function() {
+        client.assert(response.status === 201, "Expected 201, got " + response.status);
+    });
+%}
+
+### Pool groups: add existing pool group -- should give a conflict
+POST {{frontend-door}}{{endpoint}}/poolgroups
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu-pgroup"}
+
+> {%
+    client.test("Add existing pool group", function() {
+        client.assert(response.status === 409, "Expected 409, got " + response.status);
+    });
+%}
+
+### Pool groups: add pool group with invalid tag -- should give a bad request
+POST {{frontend-door}}{{endpoint}}/poolgroups
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu-pgroup-tag", "tags": ["notatag"]}
+
+> {%
+    client.test("Add pool group with invalid tag", function() {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+    });
+%}
+
+### Pool groups: add pool to pool group
+PUT {{frontend-door}}{{endpoint}}/poolgroups/ci-psu-pgroup/pools/ci-psu-pool
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Add pool to pool group", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Pool groups: add missing pool to pool group -- should give not found
+PUT {{frontend-door}}{{endpoint}}/poolgroups/ci-psu-pgroup/pools/ci-psu-missing
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Add missing pool to pool group", function() {
+        client.assert(response.status === 404, "Expected 404, got " + response.status);
+    });
+%}
+
+### Units: add unit
+POST {{frontend-door}}{{endpoint}}/units
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu:test@osm", "type": "store"}
+
+> {%
+    client.test("Add unit", function() {
+        client.assert(response.status === 201, "Expected 201, got " + response.status);
+    });
+%}
+
+### Units: add existing unit -- should give a conflict
+POST {{frontend-door}}{{endpoint}}/units
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu:test@osm", "type": "store"}
+
+> {%
+    client.test("Add existing unit", function() {
+        client.assert(response.status === 409, "Expected 409, got " + response.status);
+    });
+%}
+
+### Units: add unit with invalid type -- should give a bad request
+POST {{frontend-door}}{{endpoint}}/units
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu:other@osm", "type": "bogus"}
+
+> {%
+    client.test("Add unit with invalid type", function() {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+    });
+%}
+
+### Units: add unit group
+POST {{frontend-door}}{{endpoint}}/units/groups
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu-ugroup"}
+
+> {%
+    client.test("Add unit group", function() {
+        client.assert(response.status === 201, "Expected 201, got " + response.status);
+    });
+%}
+
+### Units: add unit to unit group
+PUT {{frontend-door}}{{endpoint}}/units/groups/ci-psu-ugroup/units/ci-psu:test@osm
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Add unit to unit group", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Units: add unit to missing unit group -- should give not found
+PUT {{frontend-door}}{{endpoint}}/units/groups/ci-psu-missing/units/ci-psu:test@osm
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Add unit to missing unit group", function() {
+        client.assert(response.status === 404, "Expected 404, got " + response.status);
+    });
+%}
+
+### Links: add link
+POST {{frontend-door}}{{endpoint}}/links
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu-link", "unitGroups": ["ci-psu-ugroup"]}
+
+> {%
+    client.test("Add link", function() {
+        client.assert(response.status === 201, "Expected 201, got " + response.status);
+    });
+%}
+
+### Links: add link without unit groups -- should give a bad request
+POST {{frontend-door}}{{endpoint}}/links
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu-link-empty", "unitGroups": []}
+
+> {%
+    client.test("Add link without unit groups", function() {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+    });
+%}
+
+### Links: add link with missing unit group -- should give not found
+POST {{frontend-door}}{{endpoint}}/links
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu-link-missing", "unitGroups": ["ci-psu-missing"]}
+
+> {%
+    client.test("Add link with missing unit group", function() {
+        client.assert(response.status === 404, "Expected 404, got " + response.status);
+    });
+%}
+
+### Links: change link preferences
+PATCH {{frontend-door}}{{endpoint}}/links/ci-psu-link
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"readpref": 10, "writepref": 10, "cachepref": 10, "p2ppref": -1, "section": "NONE"}
+
+> {%
+    client.test("Change link preferences", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Links: change link preference to a non-number -- should give a bad request
+PATCH {{frontend-door}}{{endpoint}}/links/ci-psu-link
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"readpref": "high"}
+
+> {%
+    client.test("Change link preference to a non-number", function() {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+    });
+%}
+
+### Links: change missing link -- should give not found
+PATCH {{frontend-door}}{{endpoint}}/links/ci-psu-missing
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"readpref": 1}
+
+> {%
+    client.test("Change missing link", function() {
+        client.assert(response.status === 404, "Expected 404, got " + response.status);
+    });
+%}
+
+### Links: add pool group to link
+PUT {{frontend-door}}{{endpoint}}/links/ci-psu-link/poolgroups/ci-psu-pgroup
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Add pool group to link", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Links: add pool to link
+PUT {{frontend-door}}{{endpoint}}/links/ci-psu-link/pools/ci-psu-pool
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Add pool to link", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Link groups: add link group
+POST {{frontend-door}}{{endpoint}}/links/groups
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"name": "ci-psu-lgroup"}
+
+> {%
+    client.test("Add link group", function() {
+        client.assert(response.status === 201, "Expected 201, got " + response.status);
+    });
+%}
+
+### Link groups: change link group settings
+PATCH {{frontend-door}}{{endpoint}}/links/groups/ci-psu-lgroup
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"custodialAllowed": true, "onlineAllowed": true, "replicaAllowed": false}
+
+> {%
+    client.test("Change link group settings", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Link groups: change link group setting to a non-boolean -- should give a bad request
+PATCH {{frontend-door}}{{endpoint}}/links/groups/ci-psu-lgroup
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"custodialAllowed": "maybe"}
+
+> {%
+    client.test("Change link group setting to a non-boolean", function() {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+    });
+%}
+
+### Link groups: add link to link group
+PUT {{frontend-door}}{{endpoint}}/links/groups/ci-psu-lgroup/links/ci-psu-link
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Add link to link group", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Link groups: add link to link group again -- should give a conflict
+PUT {{frontend-door}}{{endpoint}}/links/groups/ci-psu-lgroup/links/ci-psu-link
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Add link to link group again", function() {
+        client.assert(response.status === 409, "Expected 409, got " + response.status);
+    });
+%}
+
+### Partitions: change parameter of default partition
+PATCH {{frontend-door}}{{endpoint}}/partitions/default
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"cpucostfactor": "0.5"}
+
+> {%
+    client.test("Change partition parameter", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Partitions: change unknown parameter -- should give a bad request
+PATCH {{frontend-door}}{{endpoint}}/partitions/default
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"ci-psu-unknown": "1"}
+
+> {%
+    client.test("Change unknown partition parameter", function() {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+    });
+%}
+
+### Partitions: change missing partition -- should give not found
+PATCH {{frontend-door}}{{endpoint}}/partitions/ci-psu-missing
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"cpucostfactor": "0.5"}
+
+> {%
+    client.test("Change missing partition", function() {
+        client.assert(response.status === 404, "Expected 404, got " + response.status);
+    });
+%}
+
+### Partitions: reset parameter of default partition
+PATCH {{frontend-door}}{{endpoint}}/partitions/default
+Authorization: Basic {{admin_role}} {{password}}
+Content-Type: application/json
+
+{"cpucostfactor": null}
+
+> {%
+    client.test("Reset partition parameter", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Link groups: remove link from link group
+DELETE {{frontend-door}}{{endpoint}}/links/groups/ci-psu-lgroup/links/ci-psu-link
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove link from link group", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Link groups: remove link group
+DELETE {{frontend-door}}{{endpoint}}/links/groups/ci-psu-lgroup
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove link group", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Links: remove pool from link
+DELETE {{frontend-door}}{{endpoint}}/links/ci-psu-link/pools/ci-psu-pool
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove pool from link", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Links: remove pool group from link
+DELETE {{frontend-door}}{{endpoint}}/links/ci-psu-link/poolgroups/ci-psu-pgroup
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove pool group from link", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Links: remove link
+DELETE {{frontend-door}}{{endpoint}}/links/ci-psu-link
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove link", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Links: remove removed link -- should give not found
+DELETE {{frontend-door}}{{endpoint}}/links/ci-psu-link
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove removed link", function() {
+        client.assert(response.status === 404, "Expected 404, got " + response.status);
+    });
+%}
+
+### Units: remove unit from unit group
+DELETE {{frontend-door}}{{endpoint}}/units/groups/ci-psu-ugroup/units/ci-psu:test@osm
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove unit from unit group", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Units: remove unit
+DELETE {{frontend-door}}{{endpoint}}/units/ci-psu:test@osm
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove unit", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Units: remove unit with invalid name -- should give a bad request
+DELETE {{frontend-door}}{{endpoint}}/units/-ci-psu
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove unit with invalid name", function() {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+    });
+%}
+
+### Pool groups: remove pool from pool group
+DELETE {{frontend-door}}{{endpoint}}/poolgroups/ci-psu-pgroup/pools/ci-psu-pool
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove pool from pool group", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Pool groups: remove pool group
+DELETE {{frontend-door}}{{endpoint}}/poolgroups/ci-psu-pgroup
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove pool group", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Pools: remove pool
+DELETE {{frontend-door}}{{endpoint}}{{pools}}/ci-psu-pool
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove pool", function() {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+    });
+%}
+
+### Pools: remove removed pool -- should give not found
+DELETE {{frontend-door}}{{endpoint}}{{pools}}/ci-psu-pool
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove removed pool", function() {
+        client.assert(response.status === 404, "Expected 404, got " + response.status);
+    });
+%}
+
+### Pools: remove running pool -- should give a conflict
+DELETE {{frontend-door}}{{endpoint}}{{pools}}/{{sourcePool}}
+Authorization: Basic {{admin_role}} {{password}}
+
+> {%
+    client.test("Remove running pool", function() {
+        client.assert(response.status === 409, "Expected 409, got " + response.status);
+    });
+%}
