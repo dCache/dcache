@@ -21,8 +21,10 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.net.InetAddresses.forString;
 import static com.google.common.net.InetAddresses.toUriString;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Splitter;
 import com.google.common.net.HostAndPort;
+import com.google.common.util.concurrent.ThreadFactoryBuilder;
 
 import diskCacheV111.vehicles.HttpProtocolInfo;
 import diskCacheV111.vehicles.MoverInfoMessage;
@@ -36,13 +38,22 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.concurrent.Executor;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.HashMap;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import javax.annotation.concurrent.GuardedBy;
 import javax.security.auth.Subject;
 import org.dcache.auth.Subjects;
 import org.dcache.net.FlowMarker.FlowMarkerBuilder;
@@ -78,8 +89,47 @@ public class TransferLifeCycle {
     // tests whatever the provided IP belongs to the sites internal network
     private Predicate<InetAddress> localSubnet = a -> false;
 
-    // optional additional collector destination for firefly markers
-    private InetSocketAddress fireflyCollector;
+    /**
+     * How long to wait before looking up the collector again after a failed lookup, e.g. when
+     * DNS is not yet available as the node starts.
+     */
+    private static final long COLLECTOR_RETRY_MILLIS = TimeUnit.MINUTES.toMillis(1);
+
+    /**
+     * How long to use a resolved collector address before looking it up again, so that a change
+     * of the collector's address (its name may be a CNAME) is picked up without a restart.
+     */
+    private static final long COLLECTOR_REFRESH_MILLIS = TimeUnit.MINUTES.toMillis(10);
+
+    /**
+     * Minimum time between two warnings about failures to send a firefly.
+     */
+    private static final long WARNING_INTERVAL_MILLIS = TimeUnit.MINUTES.toMillis(1);
+
+    // optional additional collector destination for firefly markers, as configured
+    private volatile HostAndPort fireflyCollector;
+
+    // the collector's address from the last successful lookup; null until a lookup succeeds
+    private volatile InetSocketAddress fireflyCollectorAddress;
+
+    // only one thread looks up the collector at a time; the others use the last address
+    private final ReentrantLock collectorLookupLock = new ReentrantLock();
+
+    @GuardedBy("collectorLookupLock")
+    private long collectorLookedUpAt;
+
+    @GuardedBy("collectorLookupLock")
+    private boolean collectorLookupFailed;
+
+    @GuardedBy("collectorLookupLock")
+    private boolean collectorLookupPending;
+
+    private final Function<HostAndPort, InetSocketAddress> collectorResolver;
+    private final LongSupplier clock;
+
+    // runs the repeated lookups of the collector, so that no transfer waits for DNS
+    private final Executor collectorLookupExecutor;
+    private final AtomicLong lastWarningAt = new AtomicLong();
 
     // syslog HOSTNAME of emitted fireflies: the FQDN of this node. Resolved once;
     // it must not depend on the flow's src/dst, as either may be the remote party.
@@ -88,6 +138,35 @@ public class TransferLifeCycle {
     private boolean storageStatisticsEnabled;
 
     private Map<String, Integer> voToExpId = new HashMap<>();
+
+    public TransferLifeCycle() {
+        this(TransferLifeCycle::resolveCollector,
+              () -> TimeUnit.NANOSECONDS.toMillis(System.nanoTime()),
+              new ThreadPoolExecutor(0, 1, 1, TimeUnit.MINUTES, new LinkedBlockingQueue<>(),
+                    new ThreadFactoryBuilder()
+                          .setNameFormat("firefly-collector-lookup-%d")
+                          .setDaemon(true)
+                          .build()));
+    }
+
+    /**
+     * @param collectorResolver       looks up the address of the configured collector; returns
+     *                                an unresolved address, or throws, if the lookup fails
+     * @param clock                   a monotonic clock, in milliseconds
+     * @param collectorLookupExecutor runs the lookups of the collector after the first one
+     */
+    @VisibleForTesting
+    TransferLifeCycle(Function<HostAndPort, InetSocketAddress> collectorResolver,
+          LongSupplier clock, Executor collectorLookupExecutor) {
+        this.collectorResolver = collectorResolver;
+        this.clock = clock;
+        this.collectorLookupExecutor = collectorLookupExecutor;
+        lastWarningAt.set(clock.getAsLong() - WARNING_INTERVAL_MILLIS);
+    }
+
+    private static InetSocketAddress resolveCollector(HostAndPort collector) {
+        return new InetSocketAddress(collector.getHost(), collector.getPortOrDefault(UDP_PORT));
+    }
 
     /**
      * Which way the data of a transfer moves, seen from this node.  A firefly names the supplier
@@ -122,6 +201,16 @@ public class TransferLifeCycle {
      * @param subject associated with the transfer
      */
     public void onStart(InetSocketAddress remote, InetSocketAddress local,
+          DataDirection direction, ProtocolInfo protocolInfo, Subject subject) {
+        // Fireflies are best effort: a failure to send one must not fail the transfer.
+        try {
+            sendStartMarker(remote, local, direction, protocolInfo, subject);
+        } catch (RuntimeException e) {
+            warnRateLimited("Failed to send start firefly for {}: {}", remote, e);
+        }
+    }
+
+    private void sendStartMarker(InetSocketAddress remote, InetSocketAddress local,
           DataDirection direction, ProtocolInfo protocolInfo, Subject subject) {
 
         // the supplier of the data is the source of the flow
@@ -218,6 +307,19 @@ public class TransferLifeCycle {
           DataDirection direction, ProtocolInfo protocolInfo,
           Subject subject, Instant startedAt, long durationMillis, double bytesRead,
           double bytesWritten, @Nullable MoverInfoMessage storageStatistics) {
+        // Fireflies are best effort: a failure to send one must not fail the transfer.
+        try {
+            sendEndMarker(remote, local, direction, protocolInfo, subject, startedAt,
+                  durationMillis, bytesRead, bytesWritten, storageStatistics);
+        } catch (RuntimeException e) {
+            warnRateLimited("Failed to send end firefly for {}: {}", remote, e);
+        }
+    }
+
+    private void sendEndMarker(InetSocketAddress remote, InetSocketAddress local,
+          DataDirection direction, ProtocolInfo protocolInfo,
+          Subject subject, Instant startedAt, long durationMillis, double bytesRead,
+          double bytesWritten, @Nullable MoverInfoMessage storageStatistics) {
 
         // the supplier of the data is the source of the flow
         boolean isInbound = direction == DataDirection.INBOUND;
@@ -298,13 +400,111 @@ public class TransferLifeCycle {
      * {@code [2001:db8::1]:10514}), as required by {@link HostAndPort#fromString(String)}.
      *
      * If no port is provided, the default firefly UDP port (10514) is used.
+     *
+     * The name is looked up now and again later: every minute while it does not resolve (for
+     * example because DNS is not yet available when the node starts), and every ten minutes
+     * once it does, so that a change of its address is followed.  Until it resolves, fireflies
+     * are sent only to the data-flow destination.
      */
     public void setFireflyDestination(String addr) {
         if (addr != null && !addr.isBlank()) {
             var destination = HostAndPort.fromString(addr.trim());
-            fireflyCollector = new InetSocketAddress(destination.getHost(),
-                  destination.getPortOrDefault(UDP_PORT));
+            collectorLookupLock.lock();
+            try {
+                fireflyCollector = destination;
+                fireflyCollectorAddress = null;
+                collectorLookupFailed = false;
+                lookUpCollector(destination, clock.getAsLong());
+            } finally {
+                collectorLookupLock.unlock();
+            }
         }
+    }
+
+    /**
+     * The address of the configured collector, or null if there is none or its name has not
+     * resolved yet.  When a new lookup of the name is due, it is started in the background:
+     * the caller does not wait for it and gets the address from the last successful lookup.
+     */
+    @Nullable
+    private InetSocketAddress collectorAddress() {
+        HostAndPort collector = fireflyCollector;
+        if (collector == null) {
+            return null;
+        }
+        if (collectorLookupLock.tryLock()) {
+            try {
+                long interval = collectorLookupFailed
+                      ? COLLECTOR_RETRY_MILLIS : COLLECTOR_REFRESH_MILLIS;
+                if (!collectorLookupPending
+                      && clock.getAsLong() - collectorLookedUpAt >= interval) {
+                    collectorLookupPending = true;
+                    try {
+                        collectorLookupExecutor.execute(() -> refreshCollector(collector));
+                    } catch (RejectedExecutionException e) {
+                        collectorLookupPending = false;
+                    }
+                }
+            } finally {
+                collectorLookupLock.unlock();
+            }
+        }
+        return fireflyCollectorAddress;
+    }
+
+    private void refreshCollector(HostAndPort collector) {
+        collectorLookupLock.lock();
+        try {
+            collectorLookupPending = false;
+            // the destination may have been reconfigured meanwhile
+            if (collector.equals(fireflyCollector)) {
+                lookUpCollector(collector, clock.getAsLong());
+            }
+        } finally {
+            collectorLookupLock.unlock();
+        }
+    }
+
+    /**
+     * Look up the collector's address.  If the lookup fails, the address from the last
+     * successful lookup, if any, is kept.
+     */
+    @GuardedBy("collectorLookupLock")
+    private void lookUpCollector(HostAndPort collector, long now) {
+        collectorLookedUpAt = now;
+        InetSocketAddress address;
+        try {
+            address = collectorResolver.apply(collector);
+        } catch (RuntimeException e) {
+            LOGGER.debug("Lookup of firefly collector {} failed: {}", collector, e.toString());
+            address = null;
+        }
+
+        InetSocketAddress lastAddress = fireflyCollectorAddress;
+        if (address == null || address.isUnresolved()) {
+            if (!collectorLookupFailed) {
+                if (lastAddress == null) {
+                    LOGGER.warn("Firefly collector {} does not resolve; fireflies are not sent"
+                                + " to it until it does. Retrying every {} s.", collector,
+                          TimeUnit.MILLISECONDS.toSeconds(COLLECTOR_RETRY_MILLIS));
+                } else {
+                    LOGGER.warn("Firefly collector {} does not resolve; still sending to {}."
+                                + " Retrying every {} s.", collector, lastAddress,
+                          TimeUnit.MILLISECONDS.toSeconds(COLLECTOR_RETRY_MILLIS));
+                }
+            }
+            collectorLookupFailed = true;
+            return;
+        }
+
+        if (collectorLookupFailed) {
+            LOGGER.info("Firefly collector {} resolves again, to {}.", collector, address);
+        } else if (lastAddress != null && !lastAddress.equals(address)) {
+            LOGGER.info("Firefly collector {} moved from {} to {}.", collector, lastAddress,
+                  address);
+        }
+        collectorLookupFailed = false;
+        fireflyCollectorAddress = address;
     }
 
     public void setExcludes(String[] localSubnets) {
@@ -353,11 +553,27 @@ public class TransferLifeCycle {
      */
     private void send(DatagramSocket socket, InetSocketAddress dst, @Nonnull String payload) {
         byte[] data = payload.getBytes(StandardCharsets.UTF_8);
-        DatagramPacket p = new DatagramPacket(data, data.length, dst);
         try {
+            // throws IllegalArgumentException if dst is unresolved
+            DatagramPacket p = new DatagramPacket(data, data.length, dst);
             socket.send(p);
         } catch (IOException e) {
             LOGGER.warn("Failed to send flow marker to {}: {}", dst, e.getMessage());
+        } catch (RuntimeException e) {
+            warnRateLimited("Failed to send flow marker to {}: {}", dst, e);
+        }
+    }
+
+    /**
+     * Log a warning, unless one was logged less than a minute ago.  Used for failures that
+     * may repeat for every transfer.
+     */
+    private void warnRateLimited(String format, Object argument, RuntimeException e) {
+        long now = clock.getAsLong();
+        long last = lastWarningAt.get();
+        if (now - last >= WARNING_INTERVAL_MILLIS && lastWarningAt.compareAndSet(last, now)) {
+            LOGGER.warn(format, argument, e.toString());
+            LOGGER.debug("Stack trace of the firefly failure:", e);
         }
     }
 
@@ -370,8 +586,9 @@ public class TransferLifeCycle {
     private void sendToMultipleDestinations(InetSocketAddress primaryDst, @Nonnull String payload) {
         try (DatagramSocket socket = new DatagramSocket()) {
             send(socket, primaryDst, payload);
-            if (fireflyCollector != null && !fireflyCollector.equals(primaryDst)) {
-                send(socket, fireflyCollector, payload);
+            InetSocketAddress collector = collectorAddress();
+            if (collector != null && !collector.equals(primaryDst)) {
+                send(socket, collector, payload);
             }
         } catch (IOException e) {
             LOGGER.warn("Failed to send flow marker: {}", e.getMessage());
@@ -535,9 +752,14 @@ public class TransferLifeCycle {
     }
 
     private String formatCollectorDestination() {
-        return fireflyCollector == null
-              ? "-"
-              : formatAddress(fireflyCollector) + ":" + fireflyCollector.getPort();
+        HostAndPort collector = fireflyCollector;
+        if (collector == null) {
+            return "-";
+        }
+        InetSocketAddress address = fireflyCollectorAddress;
+        return address == null
+              ? collector.getHost() + ":" + collector.getPortOrDefault(UDP_PORT)
+              : formatAddress(address) + ":" + address.getPort();
     }
 
     private String formatTransferTag(ProtocolInfo protocolInfo) {

@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import com.google.common.net.HostAndPort;
 import diskCacheV111.util.PnfsId;
 import diskCacheV111.vehicles.HttpProtocolInfo;
 import diskCacheV111.vehicles.MoverInfoMessage;
@@ -21,7 +22,14 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.OptionalInt;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import javax.security.auth.Subject;
 import org.dcache.auth.FQANPrincipal;
 import org.dcache.pool.movers.TransferLifeCycle.DataDirection;
@@ -310,6 +318,173 @@ public class TransferLifeCycleTest {
             assertEquals(REMOTE_IP, flowId(payload).getString("dst-ip"));
             assertEquals(4096, usage(payload).getLong("sent"));
             assertEquals(0, usage(payload).getLong("received"));
+        }
+    }
+
+    @Test
+    public void shouldNotFailTransferWhenCollectorDoesNotResolve() throws Exception {
+        // dCache/dcache#8398: the collector's name did not resolve when the pool started
+        TransferLifeCycle lifecycle = new TransferLifeCycle();
+        lifecycle.setEnabled(true);
+        lifecycle.setVoMapping("atlas:2");
+        lifecycle.setFireflyDestination("collector.invalid");
+
+        MoverInfoMessage mover = new MoverInfoMessage(new CellAddressCore("pool", "test"),
+              new PnfsId("000000000001"));
+        mover.setTransferAttributes(1024, 1000, new TestProtocolInfo("xrootd", "129"));
+        mover.setSubject(new Subject());
+
+        // none of these may throw
+        lifecycle.onStart(new InetSocketAddress(REMOTE_IP, 42000),
+              new InetSocketAddress(LOCAL_IP, 2880), DataDirection.INBOUND,
+              new TestProtocolInfo("xrootd", "129"), new Subject());
+        lifecycle.onEnd(new InetSocketAddress(REMOTE_IP, 42000),
+              new InetSocketAddress(LOCAL_IP, 2880), mover);
+        lifecycle.onEnd(new InetSocketAddress(REMOTE_IP, 42000),
+              new InetSocketAddress(LOCAL_IP, 2880), DataDirection.INBOUND,
+              new TestProtocolInfo("xrootd", "129"), new Subject(), Instant.now(), 10, 0, 1024);
+    }
+
+    @Test
+    public void shouldSendToCollectorOnceItResolves() throws Exception {
+        try (DatagramSocket socket = collectorSocket()) {
+            FakeResolver resolver = new FakeResolver();
+            AtomicLong clock = new AtomicLong(1000);
+            TransferLifeCycle lifecycle = lifecycleWithCollector(resolver, clock);
+            assertEquals(1, resolver.calls.get());
+
+            assertFalse(receivesStartMarker(lifecycle, socket));
+
+            // not looked up again before the retry interval has passed
+            clock.addAndGet(TimeUnit.SECONDS.toMillis(59));
+            resolver.answer = localAddress(socket);
+            assertFalse(receivesStartMarker(lifecycle, socket));
+            assertEquals(1, resolver.calls.get());
+
+            clock.addAndGet(TimeUnit.SECONDS.toMillis(1));
+            assertTrue(receivesStartMarker(lifecycle, socket));
+            assertEquals(2, resolver.calls.get());
+        }
+    }
+
+    @Test
+    public void shouldFollowChangeOfCollectorAddress() throws Exception {
+        try (DatagramSocket first = collectorSocket(); DatagramSocket second = collectorSocket()) {
+            FakeResolver resolver = new FakeResolver();
+            resolver.answer = localAddress(first);
+            AtomicLong clock = new AtomicLong(1000);
+            TransferLifeCycle lifecycle = lifecycleWithCollector(resolver, clock);
+
+            assertTrue(receivesStartMarker(lifecycle, first));
+
+            resolver.answer = localAddress(second);
+            clock.addAndGet(TimeUnit.MINUTES.toMillis(9));
+            assertTrue(receivesStartMarker(lifecycle, first));
+
+            clock.addAndGet(TimeUnit.MINUTES.toMillis(1));
+            assertTrue(receivesStartMarker(lifecycle, second));
+        }
+    }
+
+    @Test
+    public void shouldKeepLastCollectorAddressWhenLookupFails() throws Exception {
+        try (DatagramSocket socket = collectorSocket()) {
+            FakeResolver resolver = new FakeResolver();
+            resolver.answer = localAddress(socket);
+            AtomicLong clock = new AtomicLong(1000);
+            TransferLifeCycle lifecycle = lifecycleWithCollector(resolver, clock);
+
+            resolver.answer = InetSocketAddress.createUnresolved("collector.example", 10514);
+            clock.addAndGet(TimeUnit.MINUTES.toMillis(10));
+            assertTrue(receivesStartMarker(lifecycle, socket));
+            assertEquals(2, resolver.calls.get());
+
+            resolver.failure = new IllegalStateException("resolver failed");
+            clock.addAndGet(TimeUnit.MINUTES.toMillis(1));
+            assertTrue(receivesStartMarker(lifecycle, socket));
+            assertEquals(3, resolver.calls.get());
+        }
+    }
+
+    @Test
+    public void shouldNotWaitForLookupOfCollector() throws Exception {
+        try (DatagramSocket socket = collectorSocket()) {
+            FakeResolver resolver = new FakeResolver();
+            AtomicLong clock = new AtomicLong(1000);
+            List<Runnable> lookups = new ArrayList<>();
+            TransferLifeCycle lifecycle = lifecycleWithCollector(resolver, clock, lookups::add);
+            assertEquals(1, resolver.calls.get());
+
+            resolver.answer = localAddress(socket);
+            clock.addAndGet(TimeUnit.MINUTES.toMillis(1));
+
+            // the lookup is started, but the transfer goes on without waiting for it
+            assertFalse(receivesStartMarker(lifecycle, socket));
+            assertEquals(1, lookups.size());
+            assertEquals(1, resolver.calls.get());
+
+            // only one lookup at a time
+            assertFalse(receivesStartMarker(lifecycle, socket));
+            assertEquals(1, lookups.size());
+
+            lookups.get(0).run();
+            assertEquals(2, resolver.calls.get());
+            assertTrue(receivesStartMarker(lifecycle, socket));
+        }
+    }
+
+    private static class FakeResolver implements Function<HostAndPort, InetSocketAddress> {
+
+        private final AtomicInteger calls = new AtomicInteger();
+        private volatile InetSocketAddress answer =
+              InetSocketAddress.createUnresolved("collector.example", 10514);
+        private volatile RuntimeException failure;
+
+        @Override
+        public InetSocketAddress apply(HostAndPort collector) {
+            calls.incrementAndGet();
+            if (failure != null) {
+                throw failure;
+            }
+            return answer;
+        }
+    }
+
+    private static TransferLifeCycle lifecycleWithCollector(FakeResolver resolver,
+          AtomicLong clock) {
+        // run the lookups in the calling thread
+        return lifecycleWithCollector(resolver, clock, Runnable::run);
+    }
+
+    private static TransferLifeCycle lifecycleWithCollector(FakeResolver resolver,
+          AtomicLong clock, Executor lookupExecutor) {
+        TransferLifeCycle lifecycle = new TransferLifeCycle(resolver, clock::get, lookupExecutor);
+        lifecycle.setEnabled(true);
+        lifecycle.setVoMapping("atlas:2");
+        lifecycle.setFireflyDestination("collector.example");
+        return lifecycle;
+    }
+
+    private static DatagramSocket collectorSocket() throws Exception {
+        DatagramSocket socket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        socket.setSoTimeout(300);
+        return socket;
+    }
+
+    private static InetSocketAddress localAddress(DatagramSocket socket) {
+        return new InetSocketAddress(socket.getLocalAddress(), socket.getLocalPort());
+    }
+
+    private static boolean receivesStartMarker(TransferLifeCycle lifecycle,
+          DatagramSocket collector) throws Exception {
+        lifecycle.onStart(new InetSocketAddress(REMOTE_IP, 42000),
+              new InetSocketAddress(LOCAL_IP, 2880), DataDirection.INBOUND,
+              new TestProtocolInfo("xrootd", "129"), new Subject());
+        try {
+            receive(collector);
+            return true;
+        } catch (SocketTimeoutException e) {
+            return false;
         }
     }
 
