@@ -28,13 +28,12 @@ import io.milton.http.exceptions.NotFoundException;
 import io.milton.http.webdav.WebDavResponseHandler;
 import io.milton.resource.GetableResource;
 import io.milton.resource.Resource;
-import io.milton.servlet.ServletRequest;
 import io.netty.handler.codec.http.HttpRequest;
 import jline.internal.Nullable;
 import org.dcache.util.Checksums;
+import org.dcache.util.HttpExtHeader;
 import org.parboiled.support.Checks;
 
-import javax.servlet.http.HttpServletRequest;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +43,9 @@ import java.util.Map;
  * RFC-3230 / RFC-9530 response headers.
  */
 public class RfcResponseHandler extends AbstractWrappingResponseHandler {
+
+    private static final List<String> WANT_HEADERS = List.of(HttpExtHeader.WANT_REPR_DIGEST,
+          HttpExtHeader.WANT_DIGEST);
 
     public static RfcResponseHandler wrap(WebDavResponseHandler inner) {
         RfcResponseHandler handler = new RfcResponseHandler();
@@ -89,14 +91,17 @@ public class RfcResponseHandler extends AbstractWrappingResponseHandler {
         rfc(resource, response);
     }
 
+    /**
+     * Answer Want-Repr-Digest (RFC 9530) and Want-Digest (RFC 3230) independently.  A client may
+     * send both, and RFC 9530 offers no algorithm for which many files have a checksum (adler32),
+     * so answering only Want-Repr-Digest often leaves the client without one.
+     */
     private void rfc(Resource resource, Response response) {
-        HttpServletRequest request = ServletRequest.getRequest();
-        String digestType = Checksums.digestType(request);
-        if (resource instanceof DcacheFileResource) {
-            ((DcacheFileResource) resource).getRfcDigest(digestType)
-                  .ifPresent(d -> {
-                      response.setNonStandardHeader(digestType.replace("Want-", ""), d);
-                  });
+        if (resource instanceof DcacheFileResource file) {
+            for (String want : WANT_HEADERS) {
+                file.getRfcDigest(want).ifPresent(d ->
+                      response.setNonStandardHeader(want.replace("Want-", ""), d));
+            }
         }
     }
 }

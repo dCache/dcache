@@ -223,7 +223,7 @@ public class HttpPoolRequestHandlerTests {
     }
 
     @Test
-    public void shouldPreferReprDigestOverDigestWhenBothRequested() throws Exception {
+    public void shouldAnswerBothDigestHeadersWhenBothRequested() throws Exception {
         givenPoolHas(file("/path/to/file").withSize(100));
         givenDoorHasOrganisedReadOf(file("/path/to/file").with(SOME_UUID)
               .withSha256("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
@@ -236,7 +236,47 @@ public class HttpPoolRequestHandlerTests {
         assertThat(_response.status(), is(OK));
         assertThat(_response, hasHeader(HttpExtHeader.REPR_DIGEST,
               "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"));
-        assertThat(_response, not(hasHeader(HttpExtHeader.DIGEST)));
+        assertThat(_response, hasHeader(HttpExtHeader.DIGEST,
+              "sha-256=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="));
+    }
+
+    /**
+     * RFC 9530 has no adler32, so a file with only an adler32 checksum can answer only
+     * Want-Digest.  A client asking with both headers (as dCache's HTTP-TPC client does) must
+     * still get it.
+     */
+    @Test
+    public void shouldAnswerWantDigestWhenWantReprDigestCannotBeAnswered() throws Exception {
+        givenPoolHas(file("/path/to/file").withSize(100));
+        givenDoorHasOrganisedReadOf(file("/path/to/file").with(SOME_UUID)
+              .withAdler32("03da0195"));
+
+        whenClientMakes(a(GET)
+              .withHeader(HttpExtHeader.WANT_DIGEST,
+                    "sha-512,sha-256;q=0.8,sha;q=0.6,md5;q=0.4,adler32;q=0.2")
+              .withHeader(HttpExtHeader.WANT_REPR_DIGEST, "sha-512,sha-256;q=0.5")
+              .forUri("/path/to/file?dcache-http-uuid=" + SOME_UUID));
+
+        assertThat(_response.status(), is(OK));
+        assertThat(_response, hasHeader(HttpExtHeader.DIGEST, "adler32=03da0195"));
+        assertThat(_response, not(hasHeader(HttpExtHeader.REPR_DIGEST)));
+    }
+
+    @Test
+    public void shouldAnswerWantDigestInHeadWhenWantReprDigestCannotBeAnswered()
+          throws Exception {
+        givenPoolHas(file("/path/to/file").withSize(100));
+        givenDoorHasOrganisedReadOf(file("/path/to/file").with(SOME_UUID)
+              .withAdler32("03da0195"));
+
+        whenClientMakes(a(HEAD)
+              .withHeader(HttpExtHeader.WANT_DIGEST, "adler32")
+              .withHeader(HttpExtHeader.WANT_REPR_DIGEST, "sha-256")
+              .forUri("/path/to/file?dcache-http-uuid=" + SOME_UUID));
+
+        assertThat(_response.status(), is(OK));
+        assertThat(_response, hasHeader(HttpExtHeader.DIGEST, "adler32=03da0195"));
+        assertThat(_response, not(hasHeader(HttpExtHeader.REPR_DIGEST)));
     }
 
     @Test
