@@ -88,9 +88,8 @@ Exit
                 }
         query_success
                 [ !ctxt.isMetaOnly() ]
-                Done
+                InsufficientReplicas
                 {
-                        notifyCompletedWithInsufficientReplicas();
                 }
         query_success
                 Failed
@@ -227,20 +226,13 @@ Exit
                 }
         copy_nopools
                 [ !ctxt.getWaitForTargets() ]
-                Done
+                InsufficientReplicas
                 {
-                        notifyCompletedWithInsufficientReplicas();
                 }
         copy_nopools
-                [ ctxt.getWaitForTargets() ]
                 Failed
                 {
                         fail(NO_POOL_ONLINE, "No targets available");
-                }
-        copy_nopools
-                Done
-                {
-                        failPermanently(NO_POOL_ONLINE, "No targets available");
                 }
         copy_noroute
                 Failed
@@ -335,9 +327,8 @@ Exit
                 }
         copy_success
                 [ !ctxt.isMetaOnly() ]
-                Done
+                InsufficientReplicas
                 {
-                        notifyCompletedWithInsufficientReplicas();
                 }
         copy_success
                 Failed
@@ -346,9 +337,8 @@ Exit
                 }
         copy_nopools
                 [ !ctxt.getWaitForTargets() ]
-                Done
+                InsufficientReplicas
                 {
-                        notifyCompletedWithInsufficientReplicas();
                 }
         copy_nopools
                 Failed
@@ -425,9 +415,8 @@ Exit
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
                 [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) ]
-                Done
+                InsufficientReplicas
                 {
-                        notifyCompletedWithInsufficientReplicas();
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
                 [ ctxt.needsMoreReplicas() && !ctxt.isMetaOnly() ]
@@ -513,9 +502,8 @@ Exit
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
                 [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) ]
-                Done
+                InsufficientReplicas
                 {
-                        notifyCompletedWithInsufficientReplicas();
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
                 [ ctxt.needsMoreReplicas() && !ctxt.isMetaOnly() ]
@@ -614,9 +602,8 @@ Exit
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
                 [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) ]
-                Done
+                InsufficientReplicas
                 {
-                        notifyCompletedWithInsufficientReplicas();
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
                 [ ctxt.needsMoreReplicas() && !ctxt.isMetaOnly() ]
@@ -691,9 +678,8 @@ Exit
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
                 [ ctxt.needsMoreReplicas() && ! (ctxt.moreReplicasPossible() || ctxt.isMetaOnly()) ]
-                Done
+                InsufficientReplicas
                 {
-                        notifyCompletedWithInsufficientReplicas();
                 }
         messageArrived(message: PoolMigrationCopyFinishedMessage)
                 [ ctxt.needsMoreReplicas() && !ctxt.isMetaOnly() ]
@@ -842,6 +828,20 @@ Failed
 Entry
 {
         logStateEntry(getState().getName());
+}
+Exit
+{
+        logStateExit(getState().getName());
+}
+{
+}
+
+// Limit-mode deficit is terminal. With no established replicas, leave the source unchanged.
+InsufficientReplicas
+Entry
+{
+        logStateEntry(getState().getName());
+        notifyCompletedWithInsufficientReplicas();
 }
 Exit
 {
