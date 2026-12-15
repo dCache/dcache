@@ -504,6 +504,60 @@ public class JobTest {
         assertTrue(pool.retries.isEmpty());
     }
 
+    @Test
+    public void shouldNotCountSourceFailureAsCompletedWhenDestinationSucceeds() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, false);
+        doAnswer(invocation -> {
+            assertTrue(pool.context.isActive(PNFS_ID));
+            throw new CacheException("source state update failed");
+        }).when(pool.repository).setState(eq(PNFS_ID), eq(ReplicaState.REMOVED), any());
+        assertSourcePostprocessingFails(pool, "source state update failed");
+    }
+
+    @Test
+    public void shouldFailWhenSourceStickyUpdateFails() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.REMOVABLE, 1, false);
+        when(pool.entry.getStickyRecords()).thenReturn(List.of(new StickyRecord("owner", -1)));
+        doAnswer(invocation -> {
+            throw new CacheException("source sticky update failed");
+        }).when(pool.repository).setSticky(PNFS_ID, "owner", 0, true);
+        assertSourcePostprocessingFails(pool, "source sticky update failed");
+    }
+
+    @Test
+    public void shouldHandleInterruptedExceptionWithoutNPE() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, false);
+        doAnswer(invocation -> {
+            throw new InterruptedException();
+        }).when(pool.repository).setState(eq(PNFS_ID), eq(ReplicaState.REMOVED), any());
+        try {
+            assertSourcePostprocessingFails(pool, "interrupted");
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    private void assertSourcePostprocessingFails(Pool pool, String diagnostic) {
+        pool.start();
+        Thread thread = Thread.currentThread();
+        Thread.UncaughtExceptionHandler previous = thread.getUncaughtExceptionHandler();
+        List<Throwable> errors = new java.util.ArrayList<>();
+        thread.setUncaughtExceptionHandler((ignored, error) -> errors.add(error));
+        try {
+            pool.complete(false);
+        } finally {
+            thread.setUncaughtExceptionHandler(previous);
+        }
+        assertTrue(errors.toString(), errors.isEmpty());
+        assertEquals(Job.State.FAILED, pool.job.getState());
+        assertFalse(pool.context.isActive(PNFS_ID));
+        assertTrue(pool.retries.isEmpty());
+        assertTrue(pool.info().contains("Completed  : 0 files; 0 bytes"));
+        assertTrue(pool.info().contains("Destination succeeded but source postprocessing failed: "
+              + diagnostic));
+    }
+
     private void runCallbacks() {
         int count = 0;
         while (!callbacks.isEmpty()) {
