@@ -25,6 +25,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
+import javax.annotation.concurrent.GuardedBy;
 import org.dcache.cells.AbstractMessageCallback;
 import org.dcache.cells.CellStub;
 import org.dcache.namespace.FileAttribute;
@@ -58,7 +59,12 @@ public class Task {
     private final String _source;
 
     private final long _id;
-    private final UUID _uuid;
+
+    @GuardedBy("this")
+    private UUID _uuid;
+
+    @GuardedBy("this")
+    private boolean _copyFinished;
 
     private final TaskParameters _parameters;
     private final PnfsId _pnfsId;
@@ -90,7 +96,6 @@ public class Task {
         _pinsToMove = pinsToMove;
         _fileAttributes = fileAttributes;
         _id = _counter.getAndIncrement();
-        _uuid = UUID.randomUUID();
         _fsm = new TaskContext(this);
         _callbackHandler = callbackHandler;
         _source = source;
@@ -212,8 +217,11 @@ public class Task {
      */
     public synchronized void
     messageArrived(PoolMigrationCopyFinishedMessage message) {
-        if (_uuid.equals(message.getUUID())) {
-            _replicas.add(getTarget());
+        if (message.getUUID().equals(_uuid) && _target != null && !_copyFinished) {
+            _copyFinished = true;
+            if (message.getReturnCode() == 0) {
+                _replicas.add(_target.getDestinationAddress().getCellName());
+            }
             _fsm.messageArrived(message);
         }
     }
@@ -314,6 +322,9 @@ public class Task {
         LOGGER.debug("Task.initiateCopy(target) called for pnfsId {} (taskId={}) target={}",
               getPnfsId(), getId(), target);
         _target = target;
+        // Each destination needs its own ID so late replies cannot count for a later copy.
+        _uuid = UUID.randomUUID();
+        _copyFinished = false;
         PoolMigrationCopyReplicaMessage copyReplicaMessage =
               new PoolMigrationCopyReplicaMessage(_uuid,
                     _source,
@@ -402,10 +413,18 @@ public class Task {
     /**
      * FSM Action
      */
-    void notifyCompletedWithInsufficientReplicas() {
+    synchronized void notifyCompletedWithInsufficientReplicas() {
         LOGGER.debug(
               "Task.notifyCompletedWithInsufficientReplicas() called for pnfsId {} (taskId={})",
               getPnfsId(), getId());
+        if (_replicas.isEmpty()) {
+            // A zero-copy limit result must not authorize source changes or migration accounting.
+            _parameters.executor.execute(new FireAndForgetTask(
+                  () -> _callbackHandler.taskSkipped(Task.this, String.format(
+                        "No target replicas established (%s requested); source unchanged",
+                        _parameters.replicas))));
+            return;
+        }
         _parameters.executor.execute(
               new FireAndForgetTask(() -> _callbackHandler.taskCompletedWithNote(Task.this,
                     String.format(
