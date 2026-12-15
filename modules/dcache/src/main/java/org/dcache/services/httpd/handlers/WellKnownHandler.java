@@ -91,6 +91,10 @@ public class WellKnownHandler extends AbstractHandler {
         try {
             HttpRequest proxy = new StandardHttpRequest(request, response);
             String[] tokens = proxy.getRequestTokens();
+            if (tokens.length < 2) {
+                response.sendError(HttpServletResponse.SC_NOT_FOUND, "No such endpoint");
+                return;
+            }
             Optional<WellKnownProducerFactory> factory = factoryProvider.getFactory(tokens[1]);
             if (factory.isEmpty()) {
                 response.sendError(HttpServletResponse.SC_NOT_FOUND, "No such endpoint");
