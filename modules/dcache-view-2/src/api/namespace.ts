@@ -65,6 +65,7 @@ export async function mv(r: NameSpaceRequest, destination: string) {
     }
     const body = JSON.stringify({action: "mv", destination: destination});
     await postNameSpaceAction(body, r);
+
 }
 
 export async function rm(r: NameSpaceRequest) {
