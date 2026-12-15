@@ -103,6 +103,8 @@ public class Job
     private final Set<PnfsId> _queued = new LinkedHashSet<>();
     private final Map<PnfsId, Long> _sizes = new HashMap<>();
     private final Map<PnfsId, Task> _running = new HashMap<>();
+    @GuardedBy("_lock")
+    private long _queuedBytes;
     private final BlockingQueue<Note> _notes = new ArrayBlockingQueue<>(15);
     private final Map<PoolMigrationJobCancelMessage, DelayedReply> _cancelRequests =
           new HashMap<>();
@@ -561,6 +563,7 @@ public class Job
                     case CANCELLED:
                     case FAILED:
                         _queued.clear();
+                        _queuedBytes = 0;
                         _sizes.clear();
                         _context.getRepository().removeListener(this);
                         _refreshTask.cancel(false);
@@ -634,6 +637,7 @@ public class Job
 
                 try {
                     i.remove();
+                    _queuedBytes -= _sizes.get(pnfsId);
                     Repository repository = _context.getRepository();
                     CacheEntry entry = repository.getEntry(pnfsId);
 
@@ -728,6 +732,7 @@ public class Job
             long size = entry.getReplicaSize();
             _queued.add(pnfsId);
             _sizes.put(pnfsId, size);
+            _queuedBytes += size;
             _statistics.addToTotal(size);
             schedule();
         }
@@ -742,6 +747,7 @@ public class Job
         if (task != null) {
             task.cancel(why);
         } else if (_queued.remove(pnfsId)) {
+            _queuedBytes -= _sizes.get(pnfsId);
             _sizes.remove(pnfsId);
         }
     }
@@ -843,9 +849,14 @@ public class Job
         _lock.lock();
         try {
             PnfsId pnfsId = task.getPnfsId();
-            if (task == _running.remove(pnfsId)) {
-                _queued.add(pnfsId);
+            if (_running.remove(pnfsId, task)) {
                 _context.unlock(pnfsId);
+                Long size = _sizes.get(pnfsId);
+                if (size == null) {
+                    return;
+                }
+                _queued.add(pnfsId);
+                _queuedBytes += size;
                 if (_state == State.RUNNING) {
                     // Leave the replica unlocked between attempts so that reciprocal migrations
                     // can make progress instead of immediately rejecting each other again.
@@ -1073,10 +1084,13 @@ public class Job
         SymbolTable symbols = new SymbolTable();
         symbols.put(MigrationModule.CONSTANT_SOURCE,
               sourceInformation.get(0));
-        symbols.put(MigrationModule.CONSTANT_QUEUE_FILES,
-              _queued.size());
-        symbols.put(MigrationModule.CONSTANT_QUEUE_BYTES,
-              _statistics.getTotal() - _statistics.getCompleted());
+        _lock.lock();
+        try {
+            symbols.put(MigrationModule.CONSTANT_QUEUE_FILES, _queued.size());
+            symbols.put(MigrationModule.CONSTANT_QUEUE_BYTES, _queuedBytes);
+        } finally {
+            _lock.unlock();
+        }
         symbols.put(MigrationModule.CONSTANT_TARGETS,
               _definition.poolList.getPools().size());
         return expression.evaluateBoolean(symbols);

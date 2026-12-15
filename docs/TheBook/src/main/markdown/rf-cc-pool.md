@@ -374,10 +374,10 @@ Determines the interpretation of the target names. The default is 'pool'.
 Pauses the job when the expression becomes true. The job continues when the expression once again evaluates to false. The following constants are defined for this pool:
 
 queue.files
-The number of files remaining to be transferred.
+The number of files waiting to be transferred, excluding files currently being transferred.
 
 queue.bytes
-The number of bytes remaining to be transferred.
+The total size, in bytes, of files waiting to be transferred, excluding files currently being transferred.
 
 source.name
 Pool name.
