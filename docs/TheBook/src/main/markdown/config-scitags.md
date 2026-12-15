@@ -114,6 +114,10 @@ Notes:
 - If no destination is configured, markers are sent only to the remote party's host at UDP
   10514.
 - If set, dCache sends an additional copy to that collector (unless it equals the primary destination).
+  The collector's name is looked up repeatedly, so a collector that does not resolve at startup
+  (for example because DNS is unavailable after a site power outage) does not stop markers from
+  being sent, nor transfers from completing. See "Collector name resolution and send
+  failures" below.
 - Exclusion requires both the remote and the local address to match configured local subnets. This
 does not depend on the direction of the data and therefore not on which end is reported as
 source.
@@ -293,6 +297,33 @@ Current invocation is from:
 - calls `transferLifeCycle.onEnd(...)` when either direct or derived local endpoint is available,
 - logs structured skip reasons when end-marker invocation cannot proceed.
 
+### Collector name resolution and send failures
+
+Firefly markers are best effort. A failure to build or send one never fails a transfer: the mover
+runs normally, the door is told the outcome, and the billing record is written.
+
+The host name in `dcache.firefly.destination` (or the service-specific
+`pool.firefly.destination` / `webdav.firefly.destination`) is not resolved only once at startup.
+Instead it is looked up again from a background thread:
+
+- every minute while it does not resolve, so a service that starts before DNS is available
+  begins sending markers to the collector as soon as the name resolves, without a restart;
+- every ten minutes once it does resolve, so a change of the collector's address (for example
+  because the name is a CNAME) is followed.
+
+No transfer waits for these lookups. Until the name resolves, markers are sent only to the
+remote party's host, and the collector copy is omitted. If a later lookup fails, the last
+address that resolved successfully continues to be used.
+
+Emission is reported so that a misconfiguration is visible without flooding the log:
+
+- a name that does not resolve is logged as a WARN once, and again as INFO when it resolves;
+- an address change of the collector is logged as INFO;
+- failures while sending a marker are logged as WARN at most once per minute. The stack trace is
+  available at DEBUG level for that class.
+
+A collector configured without a port uses UDP port 10514.
+
 ### Developer note on service paths
 
 On pools, `TransferLifeCycle.onStart(...)` is called from `NettyTransferService` and, for
@@ -427,7 +458,9 @@ Relevant class loggers are:
 
 - `org.dcache.scitags` (DEBUG): structured SciTags lifecycle/request/marker diagnostics.
 - `org.dcache.pool.movers.TransferLifeCycle` (WARN): invalid transferTag values,
-  invalid VO mapping entries, and marker send failures.
+  invalid VO mapping entries, an unresolvable collector, and marker send failures. Repeat
+  warnings of the same kind are limited to one per minute; the stack traces of these failures
+  are logged at DEBUG level for this logger.
 
 Example:
 
