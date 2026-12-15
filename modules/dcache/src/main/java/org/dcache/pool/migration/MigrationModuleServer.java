@@ -123,8 +123,17 @@ public class MigrationModuleServer
         }
 
         Request request = new Request(envelope.getSourcePath().clone(), message);
-        _requests.put(request.getUUID(), request);
-        request.start();
+        UUID uuid = request.getUUID();
+        _requests.put(uuid, request);
+        boolean started = false;
+        try {
+            request.start();
+            started = true;
+        } finally {
+            if (!started) {
+                _requests.remove(uuid, request);
+            }
+        }
 
         message.setSucceeded();
         return message;
