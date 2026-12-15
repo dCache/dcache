@@ -1,6 +1,7 @@
 package org.dcache.net;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -10,6 +11,7 @@ import java.net.InetSocketAddress;
 import java.time.Instant;
 import java.util.stream.Collectors;
 import org.dcache.net.FlowMarker.FlowMarkerBuilder;
+import org.dcache.util.Version;
 import org.everit.json.schema.Schema;
 import org.everit.json.schema.ValidationException;
 import org.everit.json.schema.loader.SchemaLoader;
@@ -62,7 +64,7 @@ public class FlowMarkerTest {
               .withStartedAt(Instant.now())
               .withExperimentId(2)
               .withActivityId(1)
-              .wittApplication("curl")
+              .withApplication("curl")
               .withProtocol("tcp")
               .withAFI("ipv4")
               .withDestination(new InetSocketAddress(InetAddress.getLoopbackAddress(), 1234))
@@ -79,7 +81,7 @@ public class FlowMarkerTest {
               .withFinishedAt(Instant.now())
               .withExperimentId(2)
               .withActivityId(1)
-              .wittApplication("curl")
+              .withApplication("curl")
               .withProtocol("tcp")
               .withAFI("ipv4")
               .withDestination(new InetSocketAddress(InetAddress.getLoopbackAddress(), 1234))
@@ -95,7 +97,7 @@ public class FlowMarkerTest {
               .withStartedAt(Instant.now())
               .withExperimentId(2)
               .withActivityId(1)
-              .wittApplication("curl")
+              .withApplication("curl")
               .withProtocol("tcp")
               .withAFI("ipv4")
               .withDestination(new InetSocketAddress(InetAddress.getLoopbackAddress(), 1234))
@@ -103,6 +105,44 @@ public class FlowMarkerTest {
               .build("ongoing");
 
         assertFirefly(data);
+    }
+
+    @Test
+    public void shouldAppendDcacheReleaseToApplication() {
+        var data = new FlowMarkerBuilder()
+              .withStartedAt(Instant.now())
+              .withExperimentId(2)
+              .withActivityId(1)
+              .withApplication("curl")
+              .withProtocol("tcp")
+              .withAFI("ipv4")
+              .withDestination(new InetSocketAddress(InetAddress.getLoopbackAddress(), 1234))
+              .withSource(new InetSocketAddress(InetAddress.getLoopbackAddress(), 5678))
+              .build("start");
+
+        assertFirefly(data);
+        var json = new JSONObject(data.substring(data.indexOf("{")));
+        assertEquals("curl dCache/" + Version.of(FlowMarker.class).getVersion(),
+              json.getJSONObject("context").getString("application"));
+        assertFalse(json.has("dcache-version"));
+    }
+
+    @Test
+    public void shouldReportDcacheReleaseAsApplicationWithoutProtocol() {
+        var data = new FlowMarkerBuilder()
+              .withStartedAt(Instant.now())
+              .withExperimentId(2)
+              .withActivityId(1)
+              .withProtocol("tcp")
+              .withAFI("ipv4")
+              .withDestination(new InetSocketAddress(InetAddress.getLoopbackAddress(), 1234))
+              .withSource(new InetSocketAddress(InetAddress.getLoopbackAddress(), 5678))
+              .build("start");
+
+        assertFirefly(data);
+        var json = new JSONObject(data.substring(data.indexOf("{")));
+        assertEquals("dCache/" + Version.of(FlowMarker.class).getVersion(),
+              json.getJSONObject("context").getString("application"));
     }
 
     @Test(expected = AssertionError.class)
@@ -119,7 +159,7 @@ public class FlowMarkerTest {
               .withStartedAt(Instant.now())
               .withExperimentId(2)
               .withActivityId(1)
-              .wittApplication("curl")
+              .withApplication("curl")
               .withProtocol("tcp")
               .withAFI("ipv4")
               .withHostname("pool.example.org")
@@ -137,7 +177,7 @@ public class FlowMarkerTest {
               .withStartedAt(Instant.now())
               .withExperimentId(2)
               .withActivityId(1)
-              .wittApplication("curl")
+              .withApplication("curl")
               .withProtocol("tcp")
               .withAFI("ipv4")
               .withDestination(new InetSocketAddress("198.51.100.55", 1234))
