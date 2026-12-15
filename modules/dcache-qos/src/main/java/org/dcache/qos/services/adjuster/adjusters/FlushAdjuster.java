@@ -61,6 +61,7 @@ package org.dcache.qos.services.adjuster.adjusters;
 
 import java.util.Collections;
 import org.dcache.pool.migration.Task;
+import org.dcache.pool.migration.TaskCompletionHandler;
 import org.dcache.pool.migration.TaskParameters;
 import org.dcache.pool.repository.ReplicaState;
 
@@ -76,9 +77,10 @@ import org.dcache.pool.repository.ReplicaState;
 public final class FlushAdjuster extends CopyAdjuster {
 
     @Override
-    protected void createTask(TaskParameters taskParameters, String source) {
+    protected void createTask(TaskParameters taskParameters, String source,
+          TaskCompletionHandler migrationCompletion) {
         migrationTask = new Task(taskParameters,
-              completionHandler,
+              migrationCompletion,
               source,
               pnfsId,
               ReplicaState.PRECIOUS,

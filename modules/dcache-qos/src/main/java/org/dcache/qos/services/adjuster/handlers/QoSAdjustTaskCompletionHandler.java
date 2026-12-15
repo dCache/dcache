@@ -66,6 +66,7 @@ import org.dcache.pool.migration.Task;
 import org.dcache.pool.migration.TaskCompletionHandler;
 import org.dcache.qos.data.QoSAction;
 import org.dcache.qos.services.adjuster.data.QoSAdjusterTaskMap;
+import org.dcache.qos.services.adjuster.util.QoSAdjusterTask;
 import org.dcache.qos.util.CacheExceptionUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,7 +75,7 @@ import org.slf4j.LoggerFactory;
  * Implements the handling of adjuster task termination. Also implements the migration task
  * termination logic.
  */
-public final class QoSAdjustTaskCompletionHandler implements TaskCompletionHandler {
+public final class QoSAdjustTaskCompletionHandler {
 
     public static final String FAILED_COPY_MESSAGE
           = "Migration task for %s failed. %s%s.";
@@ -91,25 +92,9 @@ public final class QoSAdjustTaskCompletionHandler implements TaskCompletionHandl
         this.map = map;
     }
 
-    @Override
-    public void taskCancelled(Task task) {
-        taskCancelled(task.getPnfsId());
-    }
-
-    public void taskCancelled(PnfsId pnfsId) {
-        LOGGER.debug("{}, Task cancelled.", pnfsId);
-        map.cancel(pnfsId);
-    }
-
     public void taskCompleted(PnfsId pnfsId, Optional<String> target) {
         LOGGER.debug("{}. Task completed.", pnfsId);
         map.updateTask(pnfsId, target, null);
-    }
-
-    @Override
-    public void taskCompleted(Task task) {
-        LOGGER.debug("Migration Task for {} completed successfully.", task.getPnfsId());
-        taskCompleted(task.getPnfsId(), Optional.empty());
     }
 
     public void taskFailed(PnfsId pnfsId, Optional<String> target, CacheException exception) {
@@ -117,27 +102,36 @@ public final class QoSAdjustTaskCompletionHandler implements TaskCompletionHandl
         map.updateTask(pnfsId, target, exception);
     }
 
-    @Override
-    public void taskFailed(Task task, int rc, String msg) {
-        LOGGER.debug("Migration task {} failed.", task.getPnfsId());
-        PnfsId pnfsId = task.getPnfsId();
-        CacheException exception = CacheExceptionUtils.getCacheException(rc,
-              FAILED_COPY_MESSAGE,
-              pnfsId,
-              QoSAction.COPY_REPLICA,
-              msg,
-              null);
-        taskFailed(pnfsId, Optional.empty(), exception);
-    }
-
     /**
-     * Permanent failures do not receive special treatment, since, for example, the file not found
-     * on the source can at times be an ephemeral error.
-     * <p/>
-     * Delegates to #taskFailed(Task task, int rc, String msg) to decide what should be done.
+     * A late callback belongs to this adjustment, not to a replacement with the same PNFS ID.
      */
-    @Override
-    public void taskFailedPermanently(Task task, int rc, String msg) {
-        taskFailed(task, rc, msg);
+    public TaskCompletionHandler forMigration(QoSAdjusterTask adjustment) {
+        return new TaskCompletionHandler() {
+            @Override
+            public void taskCancelled(Task task) {
+                adjustment.migrationCancelled();
+                map.signalAll();
+            }
+
+            @Override
+            public void taskCompleted(Task task) {
+                adjustment.taskTerminated(Optional.empty(), null);
+                map.signalAll();
+            }
+
+            @Override
+            public void taskFailed(Task task, int rc, String msg) {
+                CacheException exception = CacheExceptionUtils.getCacheException(rc,
+                      FAILED_COPY_MESSAGE, task.getPnfsId(), QoSAction.COPY_REPLICA, msg, null);
+                adjustment.taskTerminated(Optional.empty(), exception);
+                map.signalAll();
+            }
+
+            @Override
+            public void taskFailedPermanently(Task task, int rc, String msg) {
+                // Source-side failures like file not found may still merit another QoS attempt.
+                taskFailed(task, rc, msg);
+            }
+        };
     }
 }

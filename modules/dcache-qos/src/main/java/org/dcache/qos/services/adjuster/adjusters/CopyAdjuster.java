@@ -67,6 +67,7 @@ import java.util.stream.Collectors;
 import org.dcache.cells.CellStub;
 import org.dcache.pool.migration.PoolMigrationCopyFinishedMessage;
 import org.dcache.pool.migration.Task;
+import org.dcache.pool.migration.TaskCompletionHandler;
 import org.dcache.pool.migration.TaskParameters;
 import org.dcache.pool.repository.ReplicaState;
 import org.dcache.qos.services.adjuster.util.DegenerateSelectionStrategy;
@@ -90,23 +91,31 @@ public class CopyAdjuster extends QoSAdjuster {
     public synchronized void cancel(String explanation) {
         if (migrationTask != null) {
             migrationTask.cancel(explanation);
-            completionHandler.taskCancelled(migrationTask.getPnfsId());
         }
     }
 
     public void relayMessage(PoolMigrationCopyFinishedMessage message) {
-        migrationTask.messageArrived(message);
+        Task current;
+        synchronized (this) {
+            current = migrationTask;
+        }
+        if (current != null) {
+            current.messageArrived(message);
+        }
     }
 
     @Override
-    protected void runAdjuster(QoSAdjusterTask task) {
-        createTask(task.getTargetInfo(), task.getSource());
-        migrationTask.run();
+    protected synchronized void runAdjuster(QoSAdjusterTask task) {
+        if (!task.isCancelled()) {
+            createTask(task.getTargetInfo(), task.getSource(), completionHandler.forMigration(task));
+            migrationTask.run();
+        }
     }
 
-    protected void createTask(TaskParameters taskParameters, String source) {
+    protected void createTask(TaskParameters taskParameters, String source,
+          TaskCompletionHandler migrationCompletion) {
         migrationTask = new Task(taskParameters,
-              completionHandler,
+              migrationCompletion,
               source,
               pnfsId,
               ReplicaState.CACHED,
@@ -120,7 +129,8 @@ public class CopyAdjuster extends QoSAdjuster {
      * Wraps the creation of a migration {@link Task}.  The task is given a static single pool list
      * and a degenerate selection strategy, since the target has already been selected.
      */
-    private synchronized void createTask(PoolManagerPoolInformation targetInfo, String source) {
+    private void createTask(PoolManagerPoolInformation targetInfo, String source,
+          TaskCompletionHandler migrationCompletion) {
         LOGGER.debug("Configuring migration task for {}, {}.", pnfsId, action);
 
         StaticSinglePoolList list = new StaticSinglePoolList(targetInfo);
@@ -139,7 +149,7 @@ public class CopyAdjuster extends QoSAdjuster {
               1,       // only one copy per task
               true);   // wait for new targets if necessary
 
-        createTask(taskParameters, source);
+        createTask(taskParameters, source, migrationCompletion);
 
         if (ACTIVITY_LOGGER.isInfoEnabled()) {
             List<String> allPools = list.getPools().stream()
