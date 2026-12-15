@@ -226,10 +226,15 @@ Current invocation is from:
 
 - `modules/dcache/src/main/java/org/dcache/pool/movers/NettyTransferService.java`
 
-`NettyTransferService.executeMover(...)` calls `transferLifeCycle.onStart(...)` with:
+When a client connects to the mover, `NettyTransferService` calls
+`transferLifeCycle.onStart(...)` with:
 
-- source = remote endpoint from `IpProtocolInfo.getSocketAddress()`
-- destination = local pool endpoint chosen for mover
+- the remote endpoint of that connection,
+- the pool's endpoint of that connection,
+- the direction of the data: inbound if the mover writes the file, outbound if it reads it.
+
+`TransferLifeCycle` turns these into the source and destination of the flow (see
+"Source and destination" below).
 
 ### End marker invocation path
 
@@ -239,8 +244,9 @@ Current invocation is from:
 
 `DefaultPostTransferService.sendFinished(...)`:
 
-- uses `((IpProtocolInfo) mover.getProtocolInfo()).getSocketAddress()` as source,
-- uses `mover.getLocalEndpoint()` as destination when available,
+- uses the mover's remote endpoint, or else
+  `((IpProtocolInfo) mover.getProtocolInfo()).getSocketAddress()`, as the remote endpoint,
+- uses `mover.getLocalEndpoint()` as the local endpoint when available,
 - otherwise tries `deriveLocalEndpoint(remoteEndpoint)` via `NetworkUtils.getLocalAddress(...)`,
 - calls `transferLifeCycle.onEnd(...)` when either direct or derived local endpoint is available,
 - logs structured skip reasons when end-marker invocation cannot proceed.
@@ -265,8 +271,9 @@ client's connection to the door, as reported by the HTTP request. The applicatio
 `https`, depending on how the client connected to the door.
 Implementation: `DcacheResourceFactory.HttpTransfer`.
 
-The source is the remote endpoint and the destination is the door's endpoint. End markers report
-the number of bytes the door relayed, and do not contain storage statistics.
+The source is the supplier of the data (see "Source and destination" below): the remote
+endpoint for uploads, the door's endpoint for downloads. End markers report the number of bytes
+the door relayed, and do not contain storage statistics.
 
 ## Classification logic
 
@@ -315,7 +322,8 @@ Main JSON sections:
 - `version`
 - `flow-lifecycle` with `state`, `start-time`, optional `end-time`, `current-time`
 - `flow-id` with AFI, IPs, ports, and protocol
-- `context` with `experiment-id`, `activity-id`, and application/protocol name
+- `context` with `experiment-id`, `activity-id`, and `application`: the transfer protocol
+  followed by the dCache release that sent the firefly, e.g. `https dCache/11.2.10`
 - `usage` (`received`, `sent`)
 - optional `storage-stats` when `pool.firefly.storage-statistics=true`
 
@@ -332,6 +340,30 @@ The `storage-stats` section of an end marker holds:
 | `io-mode` | `write` if the pool received the file, `read` if it sent it |
 | `queue-time` | time the request waited in the pool's mover queue, in milliseconds |
 | `pool-name` | name of the pool that served the transfer |
+
+### Source and destination
+
+The source of the flow is the supplier of the data, as in XRootD's fireflies:
+
+| Transfer | `src` | `dst` |
+|----------|-------|-------|
+| Upload, third-party pull | remote party | dCache node (pool or door) |
+| Download, third-party push | dCache node (pool or door) | remote party |
+
+Both ends of a transfer between two dCache instances therefore report the same `flow-id`.
+
+`usage` is counted from the side of the source: `sent` is the number of bytes the source sent
+to the destination, that is the data of the transfer, and `received` is the number of bytes it
+received from the destination.
+
+Independently of the direction, the firefly is sent to the remote party, the syslog header
+carries the host name of the dCache node, and the excludes apply when both the remote and
+the local address are inside the configured subnets.
+
+Earlier dCache versions always reported the remote party as `src` and the dCache node as
+`dst`, and counted `usage` from the side of the dCache node. Their `context.application` is
+the protocol alone, without `dCache/<release>`, which lets a consumer tell the two conventions
+apart.
 
 For end markers sent by a pool, `end-time` is the time the transfer finished and
 `start-time` is derived as `end-time - max(connectionTime, 0)`.
