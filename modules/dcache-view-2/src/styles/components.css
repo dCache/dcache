@@ -27,6 +27,9 @@
   --ds-weight:       500;
   --ds-weight-bold:  700;
 
+  /* elevation: only for panels that float over the page */
+  --ds-shadow-float: 0 6px 20px -6px rgb(0 0 0 / 0.25);
+
   /* shape */
   --ds-radius-sm:    4px;
   --ds-radius:       6px;
@@ -53,6 +56,9 @@
     --ds-accent-text:  #121211;
 
     --ds-error:        #f2b8b5;
+
+    /* a dark page needs a much denser shadow to show any depth */
+    --ds-shadow-float: 0 8px 24px -4px rgb(0 0 0 / 0.7);
 
     /* light text on dark reads heavier, so dark mode keeps the lighter weights */
     --ds-weight:       400;
@@ -311,6 +317,25 @@
     outline: 2px solid var(--ds-text);
     outline-offset: -2px;
   }
+}
+
+/* ── Popover ───────────────────────────────────────────────── */
+/* framed like the file browser it opens over; the shadow lifts it off the rows. Popover sets the position */
+.popover {
+  position: fixed;
+  z-index: 10;
+  visibility: hidden;
+  min-width: 200px;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  padding: 4px 0;
+  border: var(--ds-line) solid var(--ds-divider);
+  border-radius: var(--ds-radius);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-float);
+  color: var(--ds-text);
+  font-family: var(--ds-sans);
+  font-size: 14px;
 }
 
 /* ── Form elements ──────────────────────────────────────────── */
