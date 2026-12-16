@@ -291,20 +291,37 @@
 .file-list__item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
   width: 100%;
   min-height: 36px;
-  padding: 0 14px;
+  padding-right: 6px;
   box-sizing: border-box;
-  border: none;
   border-bottom: var(--ds-line) solid var(--ds-divider);
-  border-radius: 0;
-  background: transparent;
   color: var(--ds-text);
   font-family: var(--ds-mono);
   font-size: 14px;
   font-weight: var(--ds-weight);
+}
+
+/* icon and name; a button for folders, so the whole width opens them */
+.file-list__main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  padding: 0 14px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   text-align: left;
+
+  &:focus-visible {
+    outline: 2px solid var(--ds-text);
+    outline-offset: -2px;
+  }
 }
 
 .file-list__icon {
@@ -320,11 +337,41 @@
 }
 
 .file-list__item--dir {
-  cursor: pointer;
   font-weight: var(--ds-weight-bold);
 
   &:hover {
     background: var(--ds-surface-alt);
+  }
+
+  .file-list__main {
+    cursor: pointer;
+  }
+}
+
+/* the row an open menu acts on: marked with an ink edge, so it is clear which entry is meant */
+.file-list__item--active {
+  background: var(--ds-surface-alt);
+  box-shadow: inset 2px 0 0 var(--ds-text);
+}
+
+/* always visible, so it works without hover (touch) and shows that rows have actions */
+.file-list__actions {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: var(--ds-line) solid transparent;
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    color: var(--ds-text);
+    border-color: var(--ds-border);
   }
 
   &:focus-visible {
@@ -350,6 +397,74 @@
   color: var(--ds-text);
   font-family: var(--ds-sans);
   font-size: 14px;
+}
+
+/* names the entry the menu acts on */
+.popover__header {
+  max-width: 280px;
+  margin-bottom: 4px;
+  padding: 4px 12px 8px;
+  border-bottom: var(--ds-line) solid var(--ds-divider);
+  color: var(--ds-text-muted);
+  font-family: var(--ds-mono);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popover__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  background: transparent;
+  color: var(--ds-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  /* the pointer moves the focus, so this one rule serves mouse and keyboard */
+  &:focus {
+    outline: none;
+    background: var(--ds-surface-alt);
+  }
+}
+
+.popover__item--danger {
+  color: var(--ds-error);
+}
+
+.popover__form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 300px;
+  max-width: 100%;
+  padding: 8px 12px;
+  box-sizing: border-box;
+}
+
+.popover__title {
+  font-weight: var(--ds-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.popover__name {
+  font-family: var(--ds-mono);
+}
+
+.popover__text {
+  color: var(--ds-text-muted);
+  font-size: 13px;
+}
+
+.popover__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* ── Form elements ──────────────────────────────────────────── */

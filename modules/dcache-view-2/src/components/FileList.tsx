@@ -3,8 +3,10 @@ import {useVirtualizer} from '@tanstack/react-virtual';
 import {useDirectoryListing} from "../hooks/useNamespace.ts";
 import {useAuthStore} from "../store/authStore.ts";
 import {FileListItem} from "./FileListItem.tsx";
+import {FileActionsMenu} from "./FileActionsMenu.tsx";
 import {Breadcrumbs} from "./Breadcrumbs.tsx";
 import {Button} from "./Button.tsx";
+import type {Anchor} from "./Popover.tsx";
 import type {FileAttributes} from "../types/types.ts";
 
 const ROW_HEIGHT = 36;
@@ -21,8 +23,16 @@ function parentPath(dir: string): string {
     return parent === "" ? "/" : parent;
 }
 
+// the open actions menu; it lives here, not in the row, because the virtualiser unmounts rows while scrolling
+interface MenuState {
+    entry: FileAttributes;
+    anchor: Anchor;
+    trigger: HTMLElement;
+}
+
 export function FileList() {
     const [dir, setDir] = useState<string>("/");
+    const [menu, setMenu] = useState<MenuState | null>(null);
     const upauth = useAuthStore(state => state.upauth);
 
     const {data: entries, isPending, error, fetchNextPage, hasNextPage, isFetchingNextPage} = useDirectoryListing({
@@ -47,6 +57,11 @@ export function FileList() {
         }
     }, [lastVisibleIndex, loadedCount, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
+    function openDir(path: string) {
+        setDir(path);
+        setMenu(null);
+    }
+
     if (isPending) return <p>Loading {dir} …</p>;
     if (error) return <p className="form-error">Could not list {dir}: {error.message}</p>;
 
@@ -55,9 +70,9 @@ export function FileList() {
             <div className="file-list__toolbar">
                 {dir !== "/" && (
                     <Button label="Back" icon="arrowLeft" iconOnly title="Back to parent folder"
-                            onClick={() => setDir(parentPath(dir))} />
+                            onClick={() => openDir(parentPath(dir))} />
                 )}
-                <Breadcrumbs path={dir} onNavigate={setDir} />
+                <Breadcrumbs path={dir} onNavigate={openDir} />
             </div>
             {entries.length === 0 ? (
                 <p>This directory is empty.</p>
@@ -77,13 +92,26 @@ export function FileList() {
                                 >
                                     <FileListItem
                                         entry={entry}
-                                        onOpenDir={(name: string) => setDir(childPath(dir, name))}
+                                        menuOpen={menu?.entry.pnfsId === entry.pnfsId}
+                                        onOpenDir={(name: string) => openDir(childPath(dir, name))}
+                                        onOpenMenu={(anchor, trigger) => setMenu({entry, anchor, trigger})}
+                                        onCloseMenu={() => setMenu(null)}
                                     />
                                 </li>
                             );
                         })}
                     </ul>
                 </div>
+            )}
+            {menu && (
+                <FileActionsMenu
+                    key={menu.entry.pnfsId}
+                    entry={menu.entry}
+                    path={childPath(dir, menu.entry.fileName!)}
+                    anchor={menu.anchor}
+                    trigger={menu.trigger}
+                    onClose={() => setMenu(null)}
+                />
             )}
         </div>
     );
