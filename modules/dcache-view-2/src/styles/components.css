@@ -20,6 +20,8 @@
 
   /* feedback */
   --ds-error:        #b3261e;
+  --ds-error-hover:  #8c1d18;
+  --ds-error-text:   #ffffff;
 
   /* type */
   --ds-sans: 'IBM Plex Sans', system-ui, sans-serif;
@@ -56,6 +58,8 @@
     --ds-accent-text:  #121211;
 
     --ds-error:        #f2b8b5;
+    --ds-error-hover:  #f9d6d4;
+    --ds-error-text:   #121211;
 
     /* a dark page needs a much denser shadow to show any depth */
     --ds-shadow-float: 0 8px 24px -4px rgb(0 0 0 / 0.7);
@@ -110,6 +114,16 @@
 
   &:hover:not(:disabled) {
     background: var(--ds-surface-alt);
+  }
+}
+
+.btn-danger {
+  background: var(--ds-error);
+  color: var(--ds-error-text);
+  border-color: var(--ds-error);
+
+  &:hover:not(:disabled) {
+    background: var(--ds-error-hover);
   }
 }
 

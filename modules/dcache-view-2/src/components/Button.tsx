@@ -9,13 +9,15 @@ interface ButtonProps {
     title?: string;
     onClick?: () => void;
     type?: 'button' | 'submit';
-    variant?: 'primary' | 'ghost';
+    // danger: confirms an action that cannot be undone
+    variant?: 'primary' | 'ghost' | 'danger';
     size?: 'md' | 'sm';
     fullWidth?: boolean;
+    disabled?: boolean;
 }
 
 export function Button({ label, icon, iconOnly = false, title, onClick, type = 'button', variant = 'ghost',
-                         size = 'md', fullWidth = false }: ButtonProps) {
+                         size = 'md', fullWidth = false, disabled = false }: ButtonProps) {
     const classes = ['btn', `btn-${variant}`];
     if (size === 'sm') classes.push('btn-sm');
     if (iconOnly) classes.push('btn-icon');
@@ -28,6 +30,7 @@ export function Button({ label, icon, iconOnly = false, title, onClick, type = '
             aria-label={iconOnly ? label : undefined}
             title={title}
             onClick={onClick}
+            disabled={disabled}
         >
             {icon && <Icon name={icon} />}
             {!iconOnly && <span>{label}</span>}
