@@ -74,7 +74,11 @@ public class Task {
     private final FileAttributes _fileAttributes;
     private final long _atime;
 
+    @GuardedBy("this")
     private ScheduledFuture<?> _timerTask;
+
+    @GuardedBy("this")
+    private long _timerGeneration;
     private Deque<String> _locations = new ArrayDeque<>(0);
     private final Set<String> _replicas = new HashSet<>();
     private CellPath _target;
@@ -438,12 +442,13 @@ public class Task {
     synchronized void startTimer(long delay) {
         LOGGER.debug("Task.startTimer() called for pnfsId {} (taskId={}) delay={}ms", getPnfsId(),
               getId(), delay);
+        long generation = ++_timerGeneration;
         Runnable task =
               () -> {
                   synchronized (Task.this) {
-                      if (_timerTask != null) {
-                          _fsm.timer();
+                      if (_timerTask != null && generation == _timerGeneration) {
                           _timerTask = null;
+                          _fsm.timer();
                       }
                   }
               };
@@ -457,6 +462,7 @@ public class Task {
      */
     synchronized void stopTimer() {
         LOGGER.debug("Task.stopTimer() called for pnfsId {} (taskId={})", getPnfsId(), getId());
+        ++_timerGeneration;
         if (_timerTask != null) {
             _timerTask.cancel(false);
             _timerTask = null;
