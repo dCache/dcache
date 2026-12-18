@@ -28,6 +28,7 @@ import dmg.cells.nucleus.CellAddressCore;
 import dmg.cells.nucleus.CellEndpoint;
 import dmg.cells.nucleus.CellMessage;
 import dmg.cells.nucleus.CellPath;
+import dmg.cells.nucleus.NoRouteToCellException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayDeque;
@@ -44,6 +45,7 @@ import org.dcache.pool.repository.CacheEntry;
 import org.dcache.pool.repository.ReplicaState;
 import org.dcache.pool.repository.Repository;
 import org.dcache.pool.repository.StickyRecord;
+import org.dcache.services.pinmanager1.PinManagerMovePinMessage;
 import org.dcache.vehicles.FileAttributes;
 import org.junit.Test;
 
@@ -338,6 +340,238 @@ public class JobTest {
     }
 
     @Test
+    public void shouldMovePinsBeforeCompletingNonzeroLimitDeficit() throws Exception {
+        for (boolean fullCandidates : List.of(false, true)) {
+            for (boolean finishedFirst : List.of(false, true)) {
+                Pool pool = pinnedPool(2, false);
+                if (fullCandidates) {
+                    PoolManagerPoolInformation other = mock(PoolManagerPoolInformation.class);
+                    when(other.getName()).thenReturn("pool-c");
+                    PoolManagerPoolInformation first = pool.poolList.getPools().getFirst();
+                    when(pool.poolList.getPools()).thenReturn(ImmutableList.of(first, other));
+                }
+                pool.start();
+                PoolMigrationCopyReplicaMessage request = pool.requests.remove();
+                SettableFuture<PoolMigrationCopyReplicaMessage> acknowledgment = pool.replies.remove();
+                if (finishedFirst) {
+                    pool.job.messageArrived(new PoolMigrationCopyFinishedMessage(
+                          request.getUUID(), request.getPool(), PNFS_ID));
+                    runCallbacks();
+                    assertTrue("Deficit pin movement must wait for the copy acknowledgment",
+                          pool.pinRequests.isEmpty());
+                    acknowledgment.set(request);
+                    runCallbacks();
+                } else {
+                    acknowledgment.set(request);
+                    runCallbacks();
+                    pool.job.messageArrived(new PoolMigrationCopyFinishedMessage(
+                          request.getUUID(), request.getPool(), PNFS_ID));
+                    runCallbacks();
+                }
+                assertPinsPending(pool, "pool-b");
+                finishPins(pool);
+                pool.assertSourceRemoved();
+                assertTrue(pool.info().contains("File replicas truncated at 1"));
+                assertEquals(2, pool.info().split("File replicas truncated at 1", -1).length);
+            }
+        }
+    }
+
+    @Test
+    public void shouldMovePinsAfterNonzeroDeficitsInRecoveryStates() throws Exception {
+        for (String state : List.of("pinging", "no-response", "waiting-for-finished")) {
+            Pool pool = pinnedPool(2, false);
+            pool.start();
+            PoolMigrationCopyReplicaMessage request = pool.requests.remove();
+            pool.replies.remove().set(request);
+            runCallbacks();
+            pool.taskTimers.removeLast().run();
+            runCallbacks();
+            if (state.equals("no-response")) {
+                pool.pingReplies.remove().setException(new TimeoutCacheException("ping timeout"));
+            } else if (state.equals("waiting-for-finished")) {
+                pool.pingReplies.remove().setException(
+                      new CacheException(CacheException.INVALID_ARGS, "request gone"));
+            }
+            runCallbacks();
+            pool.job.messageArrived(new PoolMigrationCopyFinishedMessage(
+                  request.getUUID(), request.getPool(), PNFS_ID));
+            runCallbacks();
+
+            assertPinsPending(pool, "pool-b");
+            finishPins(pool);
+            pool.assertSourceRemoved();
+            assertTrue(pool.info().contains("File replicas truncated at 1"));
+        }
+    }
+
+    @Test
+    public void shouldMovePinsWhenPoolsRefreshDuringCopyingDeficit() throws Exception {
+        assertPinsMovedAfterAvailabilityRefresh("copying");
+    }
+
+    @Test
+    public void shouldMovePinsWhenPoolsRefreshDuringPingingDeficit() throws Exception {
+        assertPinsMovedAfterAvailabilityRefresh("pinging");
+    }
+
+    @Test
+    public void shouldMovePinsWhenPoolsRefreshDuringNoResponseDeficit() throws Exception {
+        assertPinsMovedAfterAvailabilityRefresh("no-response");
+    }
+
+    @Test
+    public void shouldMovePinsWhenPoolsRefreshWhileWaitingForFinished() throws Exception {
+        assertPinsMovedAfterAvailabilityRefresh("waiting-for-finished");
+    }
+
+    private void assertPinsMovedAfterAvailabilityRefresh(String state) throws Exception {
+        Pool pool = pinnedPool(2, false);
+        pool.start();
+        PoolMigrationCopyReplicaMessage request = pool.requests.remove();
+        pool.replies.remove().set(request);
+        runCallbacks();
+        if (!state.equals("copying")) {
+            pool.taskTimers.removeLast().run();
+            runCallbacks();
+            if (state.equals("no-response")) {
+                pool.pingReplies.remove().setException(new TimeoutCacheException("ping timeout"));
+            } else if (state.equals("waiting-for-finished")) {
+                pool.pingReplies.remove().setException(
+                      new CacheException(CacheException.INVALID_ARGS, "request gone"));
+            }
+            runCallbacks();
+        }
+        PoolManagerPoolInformation first = pool.poolList.getPools().getFirst();
+        PoolManagerPoolInformation other = mock(PoolManagerPoolInformation.class);
+        when(other.getName()).thenReturn("pool-c");
+        when(pool.poolList.getPools()).thenReturn(ImmutableList.of(first, other),
+              ImmutableList.of(first));
+        pool.job.messageArrived(new PoolMigrationCopyFinishedMessage(
+              request.getUUID(), request.getPool(), PNFS_ID));
+        runCallbacks();
+
+        assertPinsPending(pool, "pool-b");
+        finishPins(pool);
+        pool.assertSourceRemoved();
+        assertTrue(pool.info().contains("File replicas truncated at 1"));
+    }
+
+    @Test
+    public void shouldRetainSourceIfDeficitPinMovementFails() throws Exception {
+        NoRouteToCellException noRoute = mock(NoRouteToCellException.class);
+        when(noRoute.getDestinationPath()).thenReturn(new CellPath("PinManager"));
+        for (Throwable failure : List.of(
+              new CacheException(CacheException.DEFAULT_ERROR_CODE, "pin failed"),
+              new TimeoutCacheException("pin timeout"), noRoute)) {
+            Pool pool = pinnedPool(2, false);
+            pool.start();
+            pool.complete(false);
+            assertPinsPending(pool, "pool-b");
+            pool.pinReplies.remove().setException(failure);
+            runCallbacks();
+
+            pool.assertSourceUnchanged();
+            pool.assertSleeping();
+            assertTrue(pool.info().contains("Completed  : 0 files; 0 bytes"));
+            assertFalse(pool.info().contains("File replicas truncated"));
+        }
+    }
+
+    @Test
+    public void shouldRetainSourceAfterCancellationDuringDeficitPinMovement() throws Exception {
+        Pool pool = pinnedPool(2, false);
+        pool.start();
+        pool.complete(false);
+        assertPinsPending(pool, "pool-b");
+        pool.job.cancel(true, "cancel pending pin movement");
+        runCallbacks();
+        pool.pinReplies.remove().set(pool.pinRequests.remove());
+        runCallbacks();
+
+        pool.assertSourceUnchanged();
+        assertEquals(Job.State.CANCELLED, pool.job.getState());
+        assertFalse(pool.context.isActive(PNFS_ID));
+        assertTrue(pool.info().contains("Completed  : 0 files; 0 bytes"));
+        assertFalse(pool.info().contains("File replicas truncated"));
+    }
+
+    @Test
+    public void shouldNotMovePinsForZeroCopyLimitDeficit() throws Exception {
+        Pool pool = pinnedPool(2, false);
+        when(pool.poolList.getPools()).thenReturn(ImmutableList.of());
+        pool.job.start();
+        runCallbacks();
+
+        pool.assertSourceUnchanged();
+        assertEquals(Job.State.FINISHED, pool.job.getState());
+        assertFalse(pool.context.isActive(PNFS_ID));
+        assertTrue(pool.pinRequests.isEmpty());
+        assertTrue(pool.info().contains("No target replicas established"));
+        assertTrue(pool.info().contains("Completed  : 0 files; 0 bytes"));
+    }
+
+    @Test
+    public void shouldMovePinsToLastEstablishedDestinationWhenReplicaCountIsMet() throws Exception {
+        Pool pool = pinnedPool(2, true);
+        PoolManagerPoolInformation other = mock(PoolManagerPoolInformation.class);
+        when(other.getName()).thenReturn("pool-c");
+        PoolManagerPoolInformation first = pool.poolList.getPools().getFirst();
+        when(pool.poolList.getPools()).thenReturn(ImmutableList.of(first, other));
+        pool.attributes.setLocations(List.of("pool-a", "pool-b", "pool-c"));
+        pool.start();
+        pool.complete(false);
+        assertTrue(pool.pinRequests.isEmpty());
+        pool.complete(false);
+
+        assertPinsPending(pool, "pool-c");
+        finishPins(pool);
+        pool.assertSourceRemoved();
+        assertFalse(pool.info().contains("truncated"));
+    }
+
+    @Test
+    public void shouldNotMovePinsWhileWaitingForAdditionalReplicas() throws Exception {
+        Pool pool = pinnedPool(2, true);
+        pool.start();
+        pool.complete(false);
+
+        pool.assertSourceUnchanged();
+        pool.assertSleeping();
+        assertTrue(pool.pinRequests.isEmpty());
+        assertTrue(pool.info().contains("Completed  : 0 files; 0 bytes"));
+    }
+
+    private Pool pinnedPool(int replicas, boolean wait) throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, replicas, wait, true);
+        when(pool.entry.getStickyRecords()).thenReturn(List.of(
+              new StickyRecord("PinManager-1", -1), new StickyRecord("owner", -1)));
+        return pool;
+    }
+
+    private void assertPinsPending(Pool pool, String target) throws Exception {
+        assertEquals("Exactly one pin-move request is needed", 1, pool.pinRequests.size());
+        PinManagerMovePinMessage message = pool.pinRequests.getFirst();
+        assertEquals(PNFS_ID, message.getPnfsId());
+        assertEquals("pool-a", message.getSourcePool());
+        assertEquals(target, message.getTargetPool());
+        assertEquals(1, message.getRecords().size());
+        assertEquals("PinManager-1", message.getRecords().iterator().next().owner());
+        pool.assertSourceUnchanged();
+        assertTrue(pool.context.isActive(PNFS_ID));
+        assertEquals(Job.State.RUNNING, pool.job.getState());
+        assertTrue(pool.info().contains("Completed  : 0 files; 0 bytes"));
+        assertFalse(pool.info().contains("File replicas truncated"));
+    }
+
+    private void finishPins(Pool pool) {
+        // A successful pin-manager reply guarantees removal of the source pin records.
+        when(pool.entry.getStickyRecords()).thenReturn(List.of(new StickyRecord("owner", -1)));
+        pool.pinReplies.remove().set(pool.pinRequests.remove());
+        runCallbacks();
+    }
+
+    @Test
     public void shouldRemoveSourceAfterUpdatingExistingReplica() throws Exception {
         for (boolean finishedFirst : List.of(false, true)) {
             Pool pool = new Pool("pool-a", "pool-b", CacheEntryMode.State.DELETE, 1, false);
@@ -522,6 +756,7 @@ public class JobTest {
         private final MigrationModuleServer server = new MigrationModuleServer();
         private final ScheduledExecutorService executor = mock(ScheduledExecutorService.class);
         private final CellStub pnfs = mock(CellStub.class);
+        private final CellStub pinManager = mock(CellStub.class);
         private final P2PClient p2p = mock(P2PClient.class);
         private final Repository repository = mock(Repository.class);
         private final RefreshablePoolList poolList = mock(RefreshablePoolList.class);
@@ -531,6 +766,8 @@ public class JobTest {
         private final Deque<Runnable> retries = new ArrayDeque<>();
         private final Deque<Runnable> taskTimers = new ArrayDeque<>();
         private final Deque<SettableFuture<PoolMigrationPingMessage>> pingReplies = new ArrayDeque<>();
+        private final Deque<PinManagerMovePinMessage> pinRequests = new ArrayDeque<>();
+        private final Deque<SettableFuture<PinManagerMovePinMessage>> pinReplies = new ArrayDeque<>();
         private final CacheEntry entry = mock(CacheEntry.class);
         private final FileAttributes attributes = new FileAttributes();
         private final Job job;
@@ -542,6 +779,11 @@ public class JobTest {
 
         private Pool(String name, String target, CacheEntryMode.State sourceState,
               int replicas, boolean waitForTargets) throws Exception {
+            this(name, target, sourceState, replicas, waitForTargets, false);
+        }
+
+        private Pool(String name, String target, CacheEntryMode.State sourceState,
+              int replicas, boolean waitForTargets, boolean mustMovePins) throws Exception {
             doAnswer(invocation -> {
                 callbacks.add(invocation.getArgument(0));
                 return null;
@@ -599,7 +841,12 @@ public class JobTest {
                       pingReplies.add(reply);
                       return reply;
                   });
-            CellStub pinManager = mock(CellStub.class);
+            when(pinManager.send(any(PinManagerMovePinMessage.class))).thenAnswer(invocation -> {
+                pinRequests.add(invocation.getArgument(0));
+                SettableFuture<PinManagerMovePinMessage> reply = SettableFuture.create();
+                pinReplies.add(reply);
+                return reply;
+            });
             when(pinManager.getDestinationPath()).thenReturn(new CellPath("PinManager"));
             context.setCellAddress(new CellAddressCore(name));
             context.setExecutor(executor);
@@ -619,7 +866,7 @@ public class JobTest {
             CacheEntryMode targetMode = new CacheEntryMode(CacheEntryMode.State.CACHED, List.of());
             job = new Job(context, new JobDefinition(e -> true, sourceMode, targetMode,
                   selectionStrategy, null, sourceList, poolList, 60_000,
-                  false, false, false, replicas, false, false, true, null, null, false,
+                  false, false, false, replicas, mustMovePins, false, true, null, null, false,
                   waitForTargets));
 
             server.setMigrationModule(new MigrationModule(context));
