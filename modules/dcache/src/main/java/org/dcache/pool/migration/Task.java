@@ -553,7 +553,7 @@ public class Task {
             try {
                 Class<?>[] parameterTypes = new Class[arguments.length];
                 for (int i = 0; i < arguments.length; i++) {
-                    parameterTypes[i] = arguments[i].getClass();
+                    parameterTypes[i] = arguments[i] == null ? Object.class : arguments[i].getClass();
                 }
                 final Method m =
                       ReflectionUtils.resolve(_fsm.getClass(), _prefix + name,
