@@ -586,6 +586,9 @@ public class Job
      */
     @GuardedBy("_lock")
     private void schedule() {
+        if (_state == State.FAILED) {
+            return;
+        }
         if (_state == State.CANCELLING && _running.isEmpty()) {
             setState(State.CANCELLED);
         } else if (_state != State.INITIALIZING && _state != State.NEW && !_definition.isPermanent
@@ -843,9 +846,12 @@ public class Job
         _lock.lock();
         try {
             PnfsId pnfsId = task.getPnfsId();
-            if (task == _running.remove(pnfsId)) {
-                _queued.add(pnfsId);
+            if (_running.remove(pnfsId, task)) {
                 _context.unlock(pnfsId);
+                if (_state == State.FAILED) {
+                    return;
+                }
+                _queued.add(pnfsId);
                 if (_state == State.RUNNING) {
                     // Leave the replica unlocked between attempts so that reciprocal migrations
                     // can make progress instead of immediately rejecting each other again.
@@ -872,12 +878,12 @@ public class Job
         _lock.lock();
         try {
             PnfsId pnfsId = task.getPnfsId();
-            _running.remove(pnfsId);
-            _sizes.remove(pnfsId);
-            _context.unlock(pnfsId);
-            schedule();
-
-            addNote(new Note(task.getId(), pnfsId, msg));
+            if (_running.remove(pnfsId, task)) {
+                _sizes.remove(pnfsId);
+                _context.unlock(pnfsId);
+                schedule();
+                addNote(new Note(task.getId(), pnfsId, msg));
+            }
         } finally {
             _lock.unlock();
         }
@@ -888,29 +894,77 @@ public class Job
      */
     @Override
     public void taskCompleted(Task task) {
+        taskCompleted(task, null);
+    }
+
+    private void taskCompleted(Task task, String note) {
         PnfsId pnfsId = task.getPnfsId();
-        applySourceMode(pnfsId);
+        Long size;
+
         _lock.lock();
         try {
-            _running.remove(pnfsId);
-            _context.unlock(pnfsId);
-            _statistics.addCompleted(_sizes.remove(pnfsId));
-            schedule();
+            if (_running.get(pnfsId) != task) {
+                return;
+            }
+            if (_state == State.FAILED) {
+                _running.remove(pnfsId);
+                _context.unlock(pnfsId);
+                return;
+            }
+            size = _sizes.get(pnfsId);
         } finally {
             _lock.unlock();
+        }
+
+        // Keep the per-file migration lock until source processing has finished.
+        String failure = null;
+        boolean interrupted = false;
+        try {
+            if (size == null) {
+                failure = "missing source size";
+            } else {
+                applySourceMode(pnfsId);
+            }
+        } catch (FileNotInCacheException | IllegalTransitionException ignored) {
+            // The source is gone or is already being removed.
+        } catch (CacheException e) {
+            failure = e.getMessage() == null ? e.toString() : e.getMessage();
+        } catch (InterruptedException e) {
+            interrupted = true;
+            failure = "interrupted";
+        }
+
+        _lock.lock();
+        try {
+            if (!_running.remove(pnfsId, task)) {
+                return;
+            }
+            _sizes.remove(pnfsId);
+            _context.unlock(pnfsId);
+            if (note != null) {
+                addNote(new Note(task.getId(), pnfsId, note));
+            }
+            if (failure != null) {
+                String diagnostic = "Destination succeeded but source postprocessing failed: "
+                      + failure;
+                LOGGER.error("{}: {}", pnfsId, diagnostic);
+                addNote(new Note(task.getId(), pnfsId, diagnostic));
+                setState(State.FAILED);
+            } else {
+                _statistics.addCompleted(size);
+                schedule();
+            }
+        } finally {
+            _lock.unlock();
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
     @Override
     public void taskCompletedWithNote(Task task, String msg) {
-        _lock.lock();
-        try {
-            taskCompleted(task);
-
-            addNote(new Note(task.getId(), task.getPnfsId(), msg));
-        } finally {
-            _lock.unlock();
-        }
+        taskCompleted(task, msg);
     }
 
     @Override
@@ -918,11 +972,12 @@ public class Job
         _lock.lock();
         try {
             PnfsId pnfsId = task.getPnfsId();
-            _running.remove(pnfsId);
-            _sizes.remove(pnfsId);
-            _context.unlock(pnfsId);
-            addNote(new Note(task.getId(), pnfsId, msg));
-            schedule();
+            if (_running.remove(pnfsId, task)) {
+                _sizes.remove(pnfsId);
+                _context.unlock(pnfsId);
+                addNote(new Note(task.getId(), pnfsId, msg));
+                schedule();
+            }
         } finally {
             _lock.unlock();
         }
@@ -1011,55 +1066,44 @@ public class Job
     /**
      * Apply source mode update to replica.
      */
-    private void applySourceMode(PnfsId pnfsId) {
-        try {
-            CacheEntryMode mode = _definition.sourceMode;
-            Repository repository = _context.getRepository();
-            CacheEntry entry = repository.getEntry(pnfsId);
-            switch (mode.state) {
-                case SAME:
-                    applySticky(pnfsId, mode.stickyRecords);
+    private void applySourceMode(PnfsId pnfsId)
+          throws CacheException, InterruptedException, IllegalTransitionException {
+        CacheEntryMode mode = _definition.sourceMode;
+        Repository repository = _context.getRepository();
+        CacheEntry entry = repository.getEntry(pnfsId);
+        switch (mode.state) {
+            case SAME:
+                applySticky(pnfsId, mode.stickyRecords);
+                break;
+            case DELETE:
+                if (!isPinned(entry)) {
+                    repository.setState(pnfsId, ReplicaState.REMOVED,
+                          "migration job deleting source");
                     break;
-                case DELETE:
-                    if (!isPinned(entry)) {
-                        repository.setState(pnfsId, ReplicaState.REMOVED,
-                              "migration job deleting source");
-                        break;
+                }
+                // Fall through
+            case REMOVABLE:
+                List<StickyRecord> list = mode.stickyRecords;
+                applySticky(pnfsId, list);
+                for (StickyRecord record : entry.getStickyRecords()) {
+                    String owner = record.owner();
+                    if (!isPin(record) && !containsOwner(list, owner)) {
+                        repository.setSticky(pnfsId, owner, 0, true);
                     }
-                    // Fall through
-                case REMOVABLE:
-                    List<StickyRecord> list = mode.stickyRecords;
-                    applySticky(pnfsId, list);
-                    for (StickyRecord record : entry.getStickyRecords()) {
-                        String owner = record.owner();
-                        if (!isPin(record) && !containsOwner(list, owner)) {
-                            repository.setSticky(pnfsId, owner, 0, true);
-                        }
-                    }
-                    repository.setState(pnfsId, ReplicaState.CACHED,
-                          "migration job making source removable");
-                    break;
-                case CACHED:
-                    applySticky(pnfsId, mode.stickyRecords);
-                    repository.setState(pnfsId, ReplicaState.CACHED,
-                          "migration job making source cached");
-                    break;
-                case PRECIOUS:
-                    repository.setState(pnfsId, ReplicaState.PRECIOUS,
-                          "migration job making source precious");
-                    applySticky(pnfsId, mode.stickyRecords);
-                    break;
-            }
-        } catch (FileNotInCacheException e) {
-            // File got remove before we could update it. TODO: log it
-        } catch (IllegalTransitionException e) {
-            // File is likely about to be removed. TODO: log it
-        } catch (CacheException e) {
-            LOGGER.error("Migration job failed to update source mode: {}", e.getMessage());
-            setState(State.FAILED);
-        } catch (InterruptedException e) {
-            LOGGER.error("Migration job was interrupted");
-            setState(State.FAILED);
+                }
+                repository.setState(pnfsId, ReplicaState.CACHED,
+                      "migration job making source removable");
+                break;
+            case CACHED:
+                applySticky(pnfsId, mode.stickyRecords);
+                repository.setState(pnfsId, ReplicaState.CACHED,
+                      "migration job making source cached");
+                break;
+            case PRECIOUS:
+                repository.setState(pnfsId, ReplicaState.PRECIOUS,
+                      "migration job making source precious");
+                applySticky(pnfsId, mode.stickyRecords);
+                break;
         }
     }
 
