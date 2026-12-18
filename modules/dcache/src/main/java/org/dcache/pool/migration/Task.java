@@ -173,6 +173,10 @@ public class Task {
         return _target == null ? "" : _target.toSmallString();
     }
 
+    synchronized boolean hasTarget() {
+        return _target != null;
+    }
+
     /**
      * Returns a pool from the pool list using the pool selection strategy.
      */
