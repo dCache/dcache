@@ -424,9 +424,7 @@ public final class QoSAdjusterTaskMap extends RunnableModule implements CellInfo
 
     /**
      * Migration task termination.
-     * <p/>
-     * This call will bottom out in the completion handler finally calling #updateTask(PnfsId,
-     * CacheException).  It is there that the callback message is triggered.
+     * The migration callback updates the adjustment that originally created it.
      */
     public void updateTask(PoolMigrationCopyFinishedMessage message) {
         PnfsId pnfsId = message.getPnfsId();

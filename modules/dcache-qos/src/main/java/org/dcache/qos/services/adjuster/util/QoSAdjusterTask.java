@@ -142,43 +142,56 @@ public final class QoSAdjusterTask extends ErrorAwareTask implements Cancellable
 
     @Override
     public void run() {
+        QoSAdjuster current;
         synchronized (this) {
+            if (isCancelled()) {
+                return;
+            }
             status = Status.RUNNING;
             exception = null;
             startTime = System.currentTimeMillis();
+            current = type == QoSAction.VOID ? null : factory.newBuilder().of(type).build();
+            adjuster = current;
         }
 
-        switch (type) {
-            case VOID:
-                taskTerminated(Optional.empty(), null);
-                break;
-            default:
-                if (isCancelled()) {
-                    break;
-                }
-                adjuster = factory.newBuilder().of(type).build();
-                adjuster.adjustQoS(this);
-                break;
+        if (current == null) {
+            taskTerminated(Optional.empty(), null);
+        } else if (!isCancelled()) {
+            current.adjustQoS(this);
         }
     }
 
     @Override
     public void cancel(String explanation) {
-        cancel();
-
-        if (adjuster != null) {
-            adjuster.cancel(explanation);
+        QoSAdjuster current;
+        Future submitted;
+        synchronized (this) {
+            if (isCancelled() || (status == Status.DONE && exception == null)) {
+                return;
+            }
+            current = status == Status.DONE ? null : adjuster;
+            submitted = future;
+            migrationCancelled();
         }
 
-        if (future != null) {
-            future.cancel(true);
+        if (current != null) {
+            current.cancel(explanation);
         }
-
-        taskTerminated(Optional.empty(), null);
+        if (submitted != null) {
+            submitted.cancel(true);
+        }
     }
 
-    public Exception getException() {
+    public synchronized Exception getException() {
         return exception;
+    }
+
+    public synchronized void migrationCancelled() {
+        if (!isCancelled()) {
+            status = Status.CANCELLED;
+            exception = null;
+            endTime = System.currentTimeMillis();
+        }
     }
 
     public synchronized long getStartTime() {
@@ -261,14 +274,13 @@ public final class QoSAdjusterTask extends ErrorAwareTask implements Cancellable
             return;
         }
 
-        if (!(adjuster instanceof CopyAdjuster)) {
-            String msg = String.format(
-                  "migration copy finished message arrived for %s, but there is "
-                        + "no corresponding migration task.", pnfsId);
-            throw new IllegalStateException(msg);
+        QoSAdjuster current;
+        synchronized (this) {
+            current = adjuster;
         }
-
-        ((CopyAdjuster) adjuster).relayMessage(message);
+        if (current instanceof CopyAdjuster copy) {
+            copy.relayMessage(message);
+        }
     }
 
     public synchronized void setFuture(Future future) {
@@ -276,16 +288,19 @@ public final class QoSAdjusterTask extends ErrorAwareTask implements Cancellable
     }
 
     public synchronized void setToWaiting() {
-        status = Status.WAITING;
+        if (!isDone()) {
+            status = Status.WAITING;
+        }
     }
 
     public synchronized void taskTerminated(Optional<String> target, Exception exception) {
+        if (isDone()) {
+            return;
+        }
         if (target.isPresent()) {
             this.target = target.get();
         }
-        if (!isDone()) {
-            status = Status.DONE;
-        }
+        status = Status.DONE;
         this.exception = exception;
         endTime = System.currentTimeMillis();
     }
@@ -308,7 +323,4 @@ public final class QoSAdjusterTask extends ErrorAwareTask implements Cancellable
               exception == null ? "" : new ExceptionMessage(exception));
     }
 
-    private synchronized void cancel() {
-        this.status = Status.CANCELLED;
-    }
 }
