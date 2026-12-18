@@ -43,7 +43,10 @@ import org.dcache.pool.p2p.P2PClient;
 import org.dcache.pool.repository.CacheEntry;
 import org.dcache.pool.repository.ReplicaState;
 import org.dcache.pool.repository.Repository;
+import org.dcache.pool.repository.StateChangeEvent;
 import org.dcache.pool.repository.StickyRecord;
+import org.dcache.util.expression.Expression;
+import org.dcache.util.expression.Token;
 import org.dcache.vehicles.FileAttributes;
 import org.junit.Test;
 
@@ -504,6 +507,68 @@ public class JobTest {
         assertTrue(pool.retries.isEmpty());
     }
 
+    @Test
+    public void shouldTrackQueuedBytesAcrossRemovalDispatchAndRetry() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b");
+        PnfsId removedId = new PnfsId("000000000000000000000002");
+        PnfsId queuedId = new PnfsId("000000000000000000000003");
+        CacheEntry removed = pool.createEntry(removedId, 200);
+        CacheEntry queued = pool.createEntry(queuedId, 300);
+
+        pool.job.start(List.of(pool.entry, removed, queued));
+        runCallbacks();
+        assertQueue(pool, 2, 500);
+
+        StateChangeEvent event = mock(StateChangeEvent.class);
+        when(event.getPnfsId()).thenReturn(removedId);
+        when(event.getNewState()).thenReturn(ReplicaState.REMOVED);
+        pool.job.stateChanged(event);
+        assertQueue(pool, 1, 300);
+
+        pool.fail(CacheException.LOCKED);
+        assertQueue(pool, 2, 400);
+
+        pool.wake();
+        assertQueue(pool, 1, 100);
+        pool.complete(false);
+        assertQueue(pool, 0, 0);
+
+        pool.complete(false);
+        assertEquals(Job.State.FINISHED, pool.job.getState());
+        assertQueue(pool, 0, 0);
+    }
+
+    @Test
+    public void shouldClearQueuedBytesWhenCancelled() throws Exception {
+        Pool pool = new Pool("pool-a", "pool-b");
+        PnfsId queuedId = new PnfsId("000000000000000000000002");
+        CacheEntry queued = pool.createEntry(queuedId, 200);
+
+        pool.job.start(List.of(pool.entry, queued));
+        runCallbacks();
+        assertQueue(pool, 1, 200);
+
+        pool.job.cancel(false, "test cancellation");
+        pool.complete(false);
+
+        assertEquals(Job.State.CANCELLED, pool.job.getState());
+        assertQueue(pool, 0, 0);
+    }
+
+    private void assertQueue(Pool pool, long files, long bytes) {
+        assertTrue(pool.job.evaluateLifetimePredicate(queueEquals(
+              MigrationModule.CONSTANT_QUEUE_FILES, files)));
+        assertTrue(pool.job.evaluateLifetimePredicate(queueEquals(
+              MigrationModule.CONSTANT_QUEUE_BYTES, bytes)));
+    }
+
+    private Expression queueEquals(String name, long value) {
+        Expression queueValue = new Expression(Token.IDENTIFIER, name);
+        return new Expression(Token.AND,
+              new Expression(Token.GE, queueValue, new Expression(value)),
+              new Expression(Token.LT, queueValue, new Expression(value + 1)));
+    }
+
     private void runCallbacks() {
         int count = 0;
         while (!callbacks.isEmpty()) {
@@ -610,6 +675,8 @@ public class JobTest {
 
             RefreshablePoolList sourceList = mock(RefreshablePoolList.class);
             when(sourceList.isValid()).thenReturn(true);
+            when(sourceList.getPools()).thenReturn(
+                  ImmutableList.of(mock(PoolManagerPoolInformation.class)));
             when(poolList.isValid()).thenReturn(true);
             PoolManagerPoolInformation targetInfo = mock(PoolManagerPoolInformation.class);
             when(targetInfo.getName()).thenReturn(target);
@@ -627,6 +694,18 @@ public class JobTest {
             server.setRepository(repository);
             server.setExecutor(executor);
             server.setPPClient(p2p);
+        }
+
+        private CacheEntry createEntry(PnfsId pnfsId, long size)
+              throws CacheException, InterruptedException {
+            CacheEntry entry = mock(CacheEntry.class);
+            when(entry.getPnfsId()).thenReturn(pnfsId);
+            when(entry.getState()).thenReturn(ReplicaState.CACHED);
+            when(entry.getReplicaSize()).thenReturn(size);
+            when(entry.getFileAttributes()).thenReturn(FileAttributes.ofPnfsId(pnfsId));
+            when(entry.getStickyRecords()).thenReturn(List.of());
+            when(repository.getEntry(pnfsId)).thenReturn(entry);
+            return entry;
         }
 
         private void start() {
