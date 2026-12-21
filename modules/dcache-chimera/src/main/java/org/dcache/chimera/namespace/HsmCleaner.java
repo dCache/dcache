@@ -202,7 +202,7 @@ public class HsmCleaner extends AbstractCleaner implements CellMessageReceiver, 
             return;
         }
         Set<URI> pending = _locationsToDeletePerHsm.computeIfAbsent(hsm, k -> new HashSet<>());
-        for (URI uri : locations) {
+        for (URI uri : new HashSet<>(locations)) {
             if (active.remove(uri)) {
                 pending.add(uri);
             }
