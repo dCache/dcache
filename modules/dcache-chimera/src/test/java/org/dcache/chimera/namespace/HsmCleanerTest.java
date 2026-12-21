@@ -280,4 +280,20 @@ public class HsmCleanerTest {
         Assert.assertTrue(failedUris.containsAll(failUris));
     }
 
+    @Test
+    public void testTimeoutMovesAllActiveLocationsBackToPending() {
+        URI uri1 = URI.create("osm://hsm1/path/to/file1");
+        URI uri2 = URI.create("osm://hsm1/path/to/file2");
+        cleaner._hasHaLeadership = false;
+        cleaner._pools = mock(PoolInformationBase.class);
+        cleaner.addActiveDeletesPerPool("pool-A", new HashSet<>(Set.of(uri1, uri2)));
+
+        cleaner.new Timeout("hsm1", "pool-A").run();
+
+        Assert.assertTrue(cleaner.getActiveDeletesPerPool().isEmpty());
+        Assert.assertTrue(cleaner.getLocationsToDeletePerHsm().containsKey("hsm1"));
+        Assert.assertEquals(Set.of(uri1, uri2),
+              cleaner.getLocationsToDeletePerHsm().get("hsm1"));
+    }
+
 }
